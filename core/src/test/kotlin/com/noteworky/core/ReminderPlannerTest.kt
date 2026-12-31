@@ -63,3 +63,19 @@ class ReminderPlannerTest {
         assertEquals(LocalDateTime.of(2027, 3, 14, 3, 30), back)
     }
 }
+
+class NextFireTest {
+    private fun at(d: Int, h: Int, m: Int = 0) = java.time.LocalDateTime.of(2027, 1, d, h, m)
+
+    @Test fun `a snooze in the future wins over the plan`() {
+        assertEquals(at(5, 8, 10), ReminderPlanner.nextFire(at(5, 8), listOf(0), snoozedUntil = at(5, 8, 10), now = at(5, 8, 1)))
+    }
+
+    @Test fun `a snooze that has passed is ignored`() {
+        assertEquals(at(9, 8), ReminderPlanner.nextFire(at(9, 8), listOf(0), snoozedUntil = at(5, 8, 10), now = at(5, 9)))
+    }
+
+    @Test fun `after the last alert nothing more fires until the note is snoozed or done`() {
+        assertNull(ReminderPlanner.nextFire(at(5, 8), listOf(0, 60), snoozedUntil = null, now = at(5, 8, 1)))
+    }
+}

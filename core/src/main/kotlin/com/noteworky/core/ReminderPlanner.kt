@@ -22,6 +22,17 @@ object ReminderPlanner {
     fun nextAlert(whenAt: LocalDateTime, offsetsMinutes: List<Int>, now: LocalDateTime): LocalDateTime? =
         alertTimes(whenAt, offsetsMinutes, now).firstOrNull()
 
+    /** When the alarm for one schedule should ring next. A live snooze wins. */
+    fun nextFire(
+        whenAt: LocalDateTime,
+        offsetsMinutes: List<Int>,
+        snoozedUntil: LocalDateTime?,
+        now: LocalDateTime,
+    ): LocalDateTime? {
+        if (snoozedUntil != null && snoozedUntil.isAfter(now)) return snoozedUntil
+        return nextAlert(whenAt, offsetsMinutes, now)
+    }
+
     /** Null when that snooze makes no sense right now (Tonight, late in the evening). */
     fun snooze(now: LocalDateTime, option: Snooze): LocalDateTime? = when (option) {
         Snooze.TEN_MINUTES -> now.plusMinutes(10)
