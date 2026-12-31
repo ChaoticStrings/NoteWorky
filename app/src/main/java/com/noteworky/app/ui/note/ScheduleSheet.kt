@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.noteworky.app.data.NoteFull
 import com.noteworky.app.data.TagDefaults
+import com.noteworky.app.data.isActive
 import com.noteworky.app.data.offsets
 import com.noteworky.app.data.rule
 import com.noteworky.app.ui.Fmt
@@ -117,7 +118,11 @@ private fun Form(
     val zone = ZoneId.systemDefault()
     val existing = note.schedule(tag)
     val start0 = existing?.let { Fmt.local(it.whenAt) }
-        ?: LocalDate.now(zone).plusDays(1).atTime(if (tag == Tag.APPOINTMENT) LocalTime.of(10, 0) else LocalTime.of(9, 0))
+        ?: com.noteworky.core.ScheduleDefaults.start(
+            tag,
+            others = note.schedules.filter { it.isActive() && it.tag != tag }.map { Fmt.local(it.whenAt) },
+            now = java.time.LocalDateTime.now(zone),
+        )
     var date by remember { mutableStateOf(start0.toLocalDate()) }
     var time by remember { mutableStateOf(start0.toLocalTime()) }
     var endTime by remember { mutableStateOf(existing?.endAt?.let { Fmt.local(it).toLocalTime() }) }

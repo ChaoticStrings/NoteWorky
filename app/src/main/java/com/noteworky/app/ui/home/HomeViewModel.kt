@@ -95,7 +95,7 @@ class HomeViewModel(private val repo: Repository) : ViewModel() {
         ).joinToString(" · ")
         return NoteRow(
             n.note.id, n.note.title.ifBlank { "Untitled note" }, n.tags,
-            Checklist.progress(checks.count { it.checked }, checks.size), subtitle,
+            Checklist.progressOf(checks.map { it.text to it.checked }), subtitle,
         )
     }
 }

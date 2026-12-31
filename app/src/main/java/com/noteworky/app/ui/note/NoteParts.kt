@@ -120,7 +120,7 @@ fun ShoppingCard(ui: NoteUi, vm: NoteViewModel) {
     val note = ui.note ?: return
     val est = ui.estimate ?: return
     var addStore by remember { mutableStateOf(false) }
-    val open = note.checks.count { !it.checked }
+    val open = note.checks.count { !it.checked && it.text.isNotBlank() }
     val itemIds = note.checks.mapNotNull { it.itemId }.toSet()
     // Stores that sell something on this list first, then the rest.
     val linked = ui.itemStores.filter { it.itemId in itemIds }.map { it.storeId }.toSet()
@@ -270,16 +270,19 @@ fun CheckRow(
         Column(Modifier.weight(1f)) {
             BasicTextField(
                 value = text,
-                onValueChange = { text = it; vm.setText(b.id, it) },
-                modifier = Modifier.fillMaxWidth().focusRequester(fr),
-                singleLine = true,
+                onValueChange = { v ->
+                    // Lines wrap now (field bug: long items were cut off), so Enter is caught here.
+                    val lines = com.noteworky.core.Checklist.splitOnEnter(v)
+                    if (lines[0] != text) { text = lines[0]; vm.setText(b.id, lines[0]) }
+                    lines.drop(1).forEach { vm.add(com.noteworky.app.data.BlockKind.CHECK, it) }
+                },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp).focusRequester(fr),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = if (b.checked) NW.InkSoft else NW.Ink,
                     textDecoration = if (b.checked) TextDecoration.LineThrough else null,
                 ),
                 cursorBrush = SolidColor(NW.Teal),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
-                keyboardActions = KeyboardActions(onNext = { if (text.isNotBlank()) vm.add(com.noteworky.app.data.BlockKind.CHECK) }),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 decorationBox = { inner -> Box { if (text.isEmpty()) Text("Item", color = NW.InkSoft.copy(alpha = 0.6f)); inner() } },
             )
             if (shopping && b.quantity > 1) Text("× ${b.quantity}", style = MaterialTheme.typography.bodySmall, color = NW.InkSoft)
@@ -326,16 +329,21 @@ fun CheckRow(
 fun CodeBlock(b: BlockEntity, vm: NoteViewModel) {
     val clip = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
     NWCard {
-        Caption("Booking ID")
+        Caption("Booking ID · tap to edit")
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(b.text, Modifier.weight(1f), fontFamily = FontFamily.Monospace, fontSize = 22.sp, color = NW.Ink)
+            Text(b.text, Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { editing = true }, fontFamily = FontFamily.Monospace, fontSize = 22.sp, color = NW.Ink)
             TextButton(onClick = { clip.setText(AnnotatedString(b.text)); copied = true }) {
                 Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp)); Text(if (copied) " Copied" else " Copy")
             }
             IconButton(onClick = { vm.delete(b.id, "booking ID") }) { Icon(Icons.Outlined.Close, "Delete booking ID", tint = NW.InkSoft) }
         }
     }
+    if (editing) TextPrompt(
+        "Edit booking ID", "Booking ID or ticket number", initial = b.text, capitalization = KeyboardCapitalization.None,
+        onDismiss = { editing = false },
+    ) { vm.setText(b.id, it); copied = false; editing = false }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -349,7 +357,8 @@ fun PeopleRow(people: List<BlockEntity>, vm: NoteViewModel) {
                 Surface(shape = RoundedCornerShape(24.dp), color = NW.Card, border = BorderStroke(1.dp, NW.Line)) {
                     Row(Modifier.padding(start = 4.dp, end = 0.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         Initials(p.text)
-                        Text(p.text, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                        // weight(fill = false): a long name wraps inside the chip instead of pushing the remove button out of reach.
+                        Text(p.text, Modifier.weight(1f, fill = false).padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         IconButton(onClick = { vm.delete(p.id, p.text) }) { Icon(Icons.Outlined.Close, "Remove ${p.text}", Modifier.size(18.dp), tint = NW.InkSoft) }
                     }
                 }
@@ -364,6 +373,7 @@ fun PeopleRow(people: List<BlockEntity>, vm: NoteViewModel) {
 fun FilesGrid(files: List<BlockEntity>, vm: NoteViewModel, onAdd: () -> Unit) {
     val context = LocalContext.current
     var showing by remember { mutableStateOf<BlockEntity?>(null) }
+    var renaming by remember { mutableStateOf<BlockEntity?>(null) }
     Column {
         Caption("Files · ${files.size}")
         Spacer(Modifier.height(6.dp))
@@ -386,7 +396,10 @@ fun FilesGrid(files: List<BlockEntity>, vm: NoteViewModel, onAdd: () -> Unit) {
                             if (thumb != null) Image(thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             else Icon(Icons.Outlined.Description, null, tint = NW.InkSoft)
                         }
-                        Text(f.text, Modifier.padding(6.dp), style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            f.text, Modifier.fillMaxSize().clickable { renaming = f }.padding(6.dp),
+                            style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -394,7 +407,12 @@ fun FilesGrid(files: List<BlockEntity>, vm: NoteViewModel, onAdd: () -> Unit) {
                 Box(contentAlignment = Alignment.Center) { Text("+ Add files", color = NW.InkSoft, style = MaterialTheme.typography.labelMedium) }
             }
         }
-        Text("Tap a picture to show it full screen. Long lists of files are fine.", style = MaterialTheme.typography.bodySmall, color = NW.InkSoft, modifier = Modifier.padding(top = 6.dp))
+        Text("Tap a file to open it. Tap its name to rename it.", style = MaterialTheme.typography.bodySmall, color = NW.InkSoft, modifier = Modifier.padding(top = 6.dp))
+    }
+    renaming?.let { f ->
+        TextPrompt("Rename file", "Name", initial = f.text, capitalization = KeyboardCapitalization.None, onDismiss = { renaming = null }) {
+            vm.setText(f.id, it); renaming = null
+        }
     }
     showing?.let { f ->
         Dialog(onDismissRequest = { showing = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -433,6 +451,7 @@ fun TextPrompt(
     label: String,
     initial: String = "",
     keyboard: KeyboardType = KeyboardType.Text,
+    capitalization: KeyboardCapitalization = KeyboardCapitalization.Words,
     validate: (String) -> Boolean = { it.isNotBlank() },
     onDismiss: () -> Unit,
     onOk: (String) -> Unit,
@@ -449,7 +468,7 @@ fun TextPrompt(
                 text, { text = it }, Modifier.fillMaxWidth().focusRequester(fr),
                 label = { Text(label) }, singleLine = true, isError = text.isNotEmpty() && !ok,
                 supportingText = if (text.isNotEmpty() && !ok) ({ Text("That doesn't look right") }) else null,
-                keyboardOptions = KeyboardOptions(keyboardType = keyboard, capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+                keyboardOptions = KeyboardOptions(keyboardType = keyboard, capitalization = capitalization, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { if (ok) onOk(text.trim()) }),
             )
         },

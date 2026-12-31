@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -34,6 +33,9 @@ import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.automirrored.outlined.ShortText
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -99,8 +101,10 @@ fun NoteScreen(noteId: String, onBack: () -> Unit, onOpenItem: (String) -> Unit,
     var confirmDelete by remember { mutableStateOf(false) }
 
     LaunchedEffect(vm) {
-        vm.undos.collect { u ->
-            if (snack.showSnackbar(u.message, actionLabel = "Undo", withDismissAction = true) == SnackbarResult.ActionPerformed) u.undo()
+        // An action button makes the Material default Indefinite, so the bar never left (field bug).
+        // Long is about 10 s. A newer undo replaces the older one instead of queueing behind it.
+        vm.undos.collectLatest { u ->
+            if (snack.showSnackbar(u.message, actionLabel = "Undo", withDismissAction = true, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) u.undo()
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -130,7 +134,7 @@ fun NoteScreen(noteId: String, onBack: () -> Unit, onOpenItem: (String) -> Unit,
         },
     ) { pad ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(pad).imePadding(),
+            Modifier.fillMaxSize().padding(pad),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -225,7 +229,7 @@ fun NoteScreen(noteId: String, onBack: () -> Unit, onOpenItem: (String) -> Unit,
         )
     }
     if (askPerson) TextPrompt("Add a person", "Name", onDismiss = { askPerson = false }) { vm.add(BlockKind.PERSON, it); askPerson = false }
-    if (askCode) TextPrompt("Add a booking ID", "Booking ID or ticket number", onDismiss = { askCode = false }) { vm.add(BlockKind.CODE, it); askCode = false }
+    if (askCode) TextPrompt("Add a booking ID", "Booking ID or ticket number", capitalization = KeyboardCapitalization.None, onDismiss = { askCode = false }) { vm.add(BlockKind.CODE, it); askCode = false }
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text("Delete this note?") },
@@ -244,7 +248,7 @@ private data class BlockRow(val b: com.noteworky.app.data.BlockEntity) : Checkli
 @Composable
 private fun TopRow(onBack: () -> Unit, autoOn: Boolean, onAuto: () -> Unit, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().statusBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
         Spacer(Modifier.weight(1f))
         Box {
