@@ -36,3 +36,4 @@ google-services.json
 
 # macOS
 .DS_Store
+!app/debug.keystore

@@ -407,10 +407,15 @@ fun FilesGrid(files: List<BlockEntity>, vm: NoteViewModel, onAdd: () -> Unit) {
                 Box(contentAlignment = Alignment.Center) { Text("+ Add files", color = NW.InkSoft, style = MaterialTheme.typography.labelMedium) }
             }
         }
-        Text("Tap a file to open it. Tap its name to rename it.", style = MaterialTheme.typography.bodySmall, color = NW.InkSoft, modifier = Modifier.padding(top = 6.dp))
+        Text("Tap a file to open it. Tap its name to rename or remove it.", style = MaterialTheme.typography.bodySmall, color = NW.InkSoft, modifier = Modifier.padding(top = 6.dp))
     }
     renaming?.let { f ->
-        TextPrompt("Rename file", "Name", initial = f.text, capitalization = KeyboardCapitalization.None, onDismiss = { renaming = null }) {
+        // Only pictures had a Delete (in full screen), so other files could never leave a note.
+        TextPrompt(
+            "Rename file", "Name", initial = f.text, capitalization = KeyboardCapitalization.None,
+            onRemove = { vm.delete(f.id, f.text); renaming = null },
+            onDismiss = { renaming = null },
+        ) {
             vm.setText(f.id, it); renaming = null
         }
     }
@@ -453,10 +458,14 @@ fun TextPrompt(
     keyboard: KeyboardType = KeyboardType.Text,
     capitalization: KeyboardCapitalization = KeyboardCapitalization.Words,
     validate: (String) -> Boolean = { it.isNotBlank() },
+    /** Shown as a third button, for prompts that edit something that can also be removed. */
+    onRemove: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onOk: (String) -> Unit,
 ) {
-    var text by remember { mutableStateOf(initial) }
+    // Cursor at the end, so editing a booking ID or file name starts where you would type.
+    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(initial, androidx.compose.ui.text.TextRange(initial.length))) }
+    val text = field.text
     val fr = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
     val ok = validate(text)
@@ -465,7 +474,7 @@ fun TextPrompt(
         title = { Text(title) },
         text = {
             OutlinedTextField(
-                text, { text = it }, Modifier.fillMaxWidth().focusRequester(fr),
+                field, { field = it }, Modifier.fillMaxWidth().focusRequester(fr),
                 label = { Text(label) }, singleLine = true, isError = text.isNotEmpty() && !ok,
                 supportingText = if (text.isNotEmpty() && !ok) ({ Text("That doesn't look right") }) else null,
                 keyboardOptions = KeyboardOptions(keyboardType = keyboard, capitalization = capitalization, imeAction = ImeAction.Done),
@@ -473,6 +482,11 @@ fun TextPrompt(
             )
         },
         confirmButton = { TextButton(onClick = { onOk(text.trim()) }, enabled = ok) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = {
+            Row {
+                onRemove?.let { TextButton(onClick = it) { Text("Remove", color = NW.Amber) } }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
     )
 }
