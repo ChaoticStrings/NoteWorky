@@ -1,15 +1,15 @@
 # Android library versions. Checked against Google's Maven when the build was
 # first run; bump together with `./gradlew :app:dependencies` to spot conflicts.
 [versions]
-composeBom = "2025.12.00"
-activityCompose = "1.12.0"
-lifecycle = "2.10.0"
-navigation = "2.9.6"
-room = "2.8.4"
-coreKtx = "1.17.0"
-coroutines = "1.10.2"
+composeBom = "2026.12.00"
+activityCompose = "1.13.1"
+lifecycle = "2.11.1"
+navigation = "2.10.2"
+room = "2.8.5"
+coreKtx = "1.20.0"
+coroutines = "1.11.0"
 junit = "4.13.2"
-robolectric = "4.16"
+robolectric = "4.18.1"
 androidxTestCore = "1.7.0"
 androidxTestExt = "1.3.0"
 
@@ -24,7 +24,9 @@ compose-ui = { module = "androidx.compose.ui:ui" }
 compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
 compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
 compose-material3 = { module = "androidx.compose.material3:material3" }
-compose-icons-extended = { module = "androidx.compose.material:material-icons-extended" }
+compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
+compose-icons-extended = { module = "androidx.compose.material:material-icons-extended", version = "1.7.8" }
 room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
 room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }

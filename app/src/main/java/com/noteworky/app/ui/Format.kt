@@ -34,6 +34,9 @@ object Fmt {
         }
     }
 
+    /** For the middle of a sentence: "today", "yesterday" or "on 2 Dec". */
+    fun dayInline(millis: Long): String = day(millis).let { if (it in setOf("Today", "Tomorrow", "Yesterday")) it.lowercase() else "on $it" }
+
     fun dayLong(millis: Long): String = dayFull.format(local(millis))
     fun time(millis: Long): String = time.format(local(millis))
 

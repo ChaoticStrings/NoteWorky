@@ -89,7 +89,7 @@ fun TickBox(checked: Boolean, label: String, onToggle: () -> Unit, dark: Boolean
 
 /** One of the three slots: When / Repeat / Alert. Always shown, faded when empty. */
 @Composable
-fun RowScope.Slot(icon: ImageVector, caption: String, value: String?, empty: String, onClick: () -> Unit) {
+fun RowScope.Slot(icon: ImageVector, caption: String, value: String?, empty: String, onClick: () -> Unit, badge: String? = null) {
     Surface(
         onClick = onClick,
         modifier = Modifier.weight(1f).heightIn(min = 64.dp),
@@ -102,6 +102,10 @@ fun RowScope.Slot(icon: ImageVector, caption: String, value: String?, empty: Str
                 Icon(icon, null, Modifier.size(15.dp), tint = if (value == null) NW.InkSoft else NW.Teal)
                 Spacer(Modifier.width(5.dp))
                 Caption(caption)
+                badge?.let {
+                    Spacer(Modifier.weight(1f))
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = NW.TealInk)
+                }
             }
             Spacer(Modifier.padding(top = 3.dp))
             Text(

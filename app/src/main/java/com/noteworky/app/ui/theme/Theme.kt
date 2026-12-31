@@ -45,8 +45,9 @@ val SpaceGrotesk = FontFamily(variable(R.font.space_grotesk, 500), variable(R.fo
 val Inter = FontFamily(variable(R.font.inter, 400), variable(R.font.inter, 500), variable(R.font.inter, 600))
 
 private val base = Typography()
-private fun TextStyle.inter() = copy(fontFamily = Inter)
-private fun TextStyle.grotesk() = copy(fontFamily = SpaceGrotesk, fontWeight = FontWeight.SemiBold)
+// Inter is already open; Material's default 0.25-0.5sp tracking makes it look loose.
+private fun TextStyle.inter() = copy(fontFamily = Inter, letterSpacing = 0.sp)
+private fun TextStyle.grotesk() = copy(fontFamily = SpaceGrotesk, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
 
 val NWTypography = Typography(
     displaySmall = base.displaySmall.grotesk(),

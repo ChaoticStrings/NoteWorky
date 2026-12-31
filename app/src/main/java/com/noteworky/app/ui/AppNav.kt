@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Storefront
-import androidx.compose.material.icons.outlined.StickyNote2
+import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -99,7 +99,7 @@ private fun BottomBar(selected: Int, nav: NavHostController) {
     NavigationBar(containerColor = NW.Card) {
         val colors = NavigationBarItemDefaults.colors(indicatorColor = NW.TealSoft, selectedIconColor = NW.TealInk, selectedTextColor = NW.TealInk)
         listOf(
-            Triple("Notes", Icons.Outlined.StickyNote2, Routes.HOME),
+            Triple("Notes", Icons.AutoMirrored.Outlined.StickyNote2, Routes.HOME),
             Triple("Buy again", Icons.Outlined.History, Routes.BUY_AGAIN),
             Triple("Stores", Icons.Outlined.Storefront, Routes.STORES),
         ).forEachIndexed { i, (label, icon, route) ->

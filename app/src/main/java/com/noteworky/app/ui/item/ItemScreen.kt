@@ -131,7 +131,7 @@ fun ItemScreen(itemId: String, onBack: () -> Unit) {
                     Caption("Ask for")
                     Text(Money.format(s.askForPaise) + " or less", style = MaterialTheme.typography.headlineMedium)
                     Text(
-                        "That is what ${s.askForStore ?: "you paid"} charged on ${Fmt.day(Fmt.toMillis(s.askForAt))}. Last time: ${Money.format(s.lastPaise)}" + (s.lastStore?.let { " at $it" } ?: "") + ".",
+                        "That is what ${s.askForStore ?: "you paid"} charged ${Fmt.dayInline(Fmt.toMillis(s.askForAt))}. Last time: ${Money.format(s.lastPaise)}" + (s.lastStore?.let { " at $it" } ?: "") + ".",
                         style = MaterialTheme.typography.bodySmall, color = NW.InkSoft,
                     )
                 }
@@ -145,7 +145,7 @@ fun ItemScreen(itemId: String, onBack: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(storeName, style = MaterialTheme.typography.titleSmall)
-                        Text(last?.let { "Paid ${Fmt.day(it.boughtAt)}" } ?: "No price yet", style = MaterialTheme.typography.bodySmall, color = NW.InkSoft)
+                        Text(last?.let { "Paid ${Fmt.dayInline(it.boughtAt)}" } ?: "No price yet", style = MaterialTheme.typography.bodySmall, color = NW.InkSoft)
                     }
                     last?.pricePaise?.let { Text(Money.format(it), style = MaterialTheme.typography.titleMedium) }
                     if (lowest.isNotEmpty() && lowest[storeName] == lowest.values.min()) {

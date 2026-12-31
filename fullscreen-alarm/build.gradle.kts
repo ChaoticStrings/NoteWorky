@@ -8,7 +8,9 @@ plugins {
 // so removing this module needs no code changes. See docs/FULL_SCREEN_ALARM.md.
 android {
     namespace = "com.noteworky.alarm"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
     defaultConfig { minSdk = 26 }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

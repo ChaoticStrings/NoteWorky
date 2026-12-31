@@ -165,7 +165,7 @@ fun TaskCard(s: ScheduleEntity?, onSet: () -> Unit, onDone: () -> Unit, onReopen
             Column(Modifier.weight(1f)) {
                 Text(Fmt.dayLong(s.whenAt), style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    if (s.completedAt != null) "Done " + Fmt.day(s.completedAt) else Fmt.inDays(s.whenAt).replaceFirstChar { it.uppercase() },
+                    if (s.completedAt != null) "Done " + Fmt.dayInline(s.completedAt) else Fmt.inDays(s.whenAt).replaceFirstChar { it.uppercase() },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (s.completedAt == null && s.whenAt < System.currentTimeMillis()) NW.Amber else NW.InkSoft,
                 )
@@ -178,7 +178,7 @@ fun TaskCard(s: ScheduleEntity?, onSet: () -> Unit, onDone: () -> Unit, onReopen
         }
         s.lastDoneAt?.let { last ->
             Text(
-                "Last done ${Fmt.day(last)}." + when (s.repeatMode) {
+                "Last done ${Fmt.dayInline(last)}." + when (s.repeatMode) {
                     com.noteworky.core.RepeatMode.FIXED -> " Repeats on fixed dates, so lateness does not move it."
                     com.noteworky.core.RepeatMode.FROM_DONE -> " The next date counts from then."
                     null -> ""

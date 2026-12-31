@@ -32,7 +32,7 @@ import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.ShortText
+import androidx.compose.material.icons.automirrored.outlined.ShortText
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -159,8 +159,9 @@ fun NoteScreen(noteId: String, onBack: () -> Unit, onOpenItem: (String) -> Unit,
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Slot(
                         Icons.Outlined.Schedule, "When",
-                        primary?.let { Fmt.whenSlot(it.tag, it.whenAt) + if (ws.more > 0) " · +${ws.more}" else "" },
+                        primary?.let { Fmt.whenSlot(it.tag, it.whenAt) },
                         "+ Add time", open,
+                        badge = ws?.more?.takeIf { it > 0 }?.let { "+$it" },
                     )
                     Slot(Icons.Outlined.Repeat, "Repeat", primary?.let { Fmt.repeat(it) ?: "Once" }, "Once", open)
                     Slot(Icons.Outlined.NotificationsNone, "Alert", Fmt.alert(primary), "None", open)
@@ -279,7 +280,7 @@ private fun Toolbar(onChecklist: () -> Unit, onText: () -> Unit, onAttach: () ->
     Surface(color = NW.Card, shadowElevation = 6.dp) {
         Row(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 6.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceAround) {
             ToolButton(Icons.Outlined.CheckBox, "Checklist", onChecklist)
-            ToolButton(Icons.Outlined.ShortText, "Text", onText)
+            ToolButton(Icons.AutoMirrored.Outlined.ShortText, "Text", onText)
             ToolButton(Icons.Outlined.AttachFile, "Attach", onAttach)
             ToolButton(Icons.Outlined.People, "People", onPeople)
             ToolButton(Icons.Outlined.History, "Past items", onPast)
