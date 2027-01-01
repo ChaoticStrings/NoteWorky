@@ -29,6 +29,8 @@ class NoteWorkyApp : Application() {
         super.onCreate()
         com.noteworky.app.ui.Fmt.use24h = { settings.settings.value.use24h }
         org.osmdroid.config.Configuration.getInstance().apply {
+            // load() first: without it osmdroid keeps defaults that can leave the map an empty grey grid.
+            load(this@NoteWorkyApp, getSharedPreferences("osmdroid", MODE_PRIVATE))
             // OpenStreetMap's tile policy: identify the app, and keep the cache in app storage
             // so no storage permission is needed.
             userAgentValue = packageName
@@ -38,8 +40,10 @@ class NoteWorkyApp : Application() {
         Notifications.createChannels(this)
         // Cheap, and covers time zone changes and app updates in one place.
         appScope.launch {
-            val all = repository.allSchedules()
+            repository.pruneOrphanItems()
+            val all = repository.liveSchedules()
             scheduler.rescheduleAll(all)
+            Notifications.sweep(this@NoteWorkyApp, repository)
             Notifications.restorePersistent(this@NoteWorkyApp, repository, all)
         }
     }

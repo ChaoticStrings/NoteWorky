@@ -17,6 +17,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -59,13 +60,39 @@ val DarkColors = NWColors(
     rose = Color(0xFFFFB4AB), roseSoft = Color(0xFF4A1D19), outline = Color(0xFF7D877F), isDark = true,
 )
 
-private fun fromScheme(c: ColorScheme, dark: Boolean) = NWColors(
-    ground = c.surface, card = if (dark) c.surfaceContainer else c.surfaceContainerLowest, ink = c.onSurface, inkSoft = c.onSurfaceVariant,
-    line = c.outlineVariant, faint = c.surfaceContainerHigh,
-    teal = c.primary, onTeal = c.onPrimary, tealSoft = c.primaryContainer, tealInk = c.onPrimaryContainer,
-    amber = c.tertiary, amberSoft = c.tertiaryContainer, indigo = c.secondary, indigoSoft = c.secondaryContainer,
-    rose = c.error, roseSoft = c.errorContainer, outline = c.outline, isDark = dark,
-)
+/**
+ * Monet (wallpaper colours). Each "ink" colour is drawn both on its own soft container (chips,
+ * selected cards) and straight on the ground (tab labels, "due" text). Found on a Realme phone
+ * in dark mode: the wallpaper scheme's pairs came out dark blue on black and pink on pink,
+ * so every pair is checked for contrast and swapped for plain ink when it fails.
+ * Pitfall: phone makers tweak Monet, so the same code can look fine on a Pixel and fail here.
+ */
+internal fun fromScheme(c: ColorScheme, dark: Boolean): NWColors {
+    val ground = c.surface
+    val card = if (dark) c.surfaceContainer else c.surfaceContainerLowest
+    val ink = c.onSurface
+    fun readable(fg: Color, bgs: List<Color>) = if (bgs.all { contrast(fg, it) >= 4.5 }) fg else ink
+    fun soft(bg: Color) = if (contrast(ink, bg) >= 4.5) bg else c.surfaceContainerHigh
+    val tealSoft = soft(c.primaryContainer)
+    val amberSoft = soft(c.tertiaryContainer)
+    val indigoSoft = soft(c.secondaryContainer)
+    return NWColors(
+        ground = ground, card = card, ink = ink, inkSoft = readable(c.onSurfaceVariant, listOf(ground, card)),
+        line = c.outlineVariant, faint = c.surfaceContainerHigh,
+        teal = c.primary, onTeal = if (contrast(c.onPrimary, c.primary) >= 4.5) c.onPrimary else listOf(Color.Black, Color.White).maxBy { contrast(it, c.primary) },
+        tealSoft = tealSoft, tealInk = readable(c.onPrimaryContainer, listOf(tealSoft, ground, card)).let { if (it == ink) readable(c.primary, listOf(tealSoft, ground, card)) else it },
+        amber = readable(c.tertiary, listOf(amberSoft, ground, card)), amberSoft = amberSoft,
+        indigo = readable(c.secondary, listOf(indigoSoft, ground, card)), indigoSoft = indigoSoft,
+        rose = readable(c.error, listOf(c.errorContainer, ground, card)), roseSoft = c.errorContainer, outline = c.outline, isDark = dark,
+    )
+}
+
+/** WCAG contrast ratio, 1 to 21. 4.5 is the floor for body text. */
+internal fun contrast(a: Color, b: Color): Double {
+    val la = a.luminance() + 0.05
+    val lb = b.luminance() + 0.05
+    return if (la > lb) (la / lb).toDouble() else (lb / la).toDouble()
+}
 
 val LocalNW = staticCompositionLocalOf { LightColors }
 

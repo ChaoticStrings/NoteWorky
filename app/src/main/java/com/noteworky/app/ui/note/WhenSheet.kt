@@ -33,7 +33,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.draw.alpha
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -149,6 +151,8 @@ private fun WhenForm(
         initialSelectedDateMillis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
     )
     val timeState = rememberTimePickerState(start0.hour, start0.minute, is24Hour = use24h)
+    var typing by remember { mutableStateOf(false) }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(dateState) {
         var first = true
         snapshotFlow { dateState.selectedDateMillis }.collect { ms ->
@@ -183,13 +187,23 @@ private fun WhenForm(
                 colors = DatePickerDefaults.colors(containerColor = NW.Ground),
             )
         } else {
+            // The dial snaps minutes to 5 (Material's design). The keyboard button gives exact minutes.
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                TimePicker(timeState, colors = TimePickerDefaults.colors(clockDialColor = NW.Faint))
+                if (typing) androidx.compose.material3.TimeInput(timeState)
+                else TimePicker(timeState, colors = TimePickerDefaults.colors(clockDialColor = NW.Faint))
+                androidx.compose.material3.TextButton(onClick = { typing = !typing }) {
+                    Icon(if (typing) Icons.Outlined.Schedule else Icons.Outlined.Keyboard, null)
+                    Text(if (typing) "  Use the dial" else "  Type exact minutes")
+                }
             }
         }
-        if (startAt.isBefore(LocalDateTime.now(zone))) {
-            Text("This time has passed. It will show as overdue.", style = MaterialTheme.typography.bodySmall, color = NW.Amber)
-        }
+        // Always takes its line, shown or not. Found on a phone: it popped in and out as the
+        // hour changed, and the whole sheet jumped up and down.
+        Text(
+            "This time has passed. It will show as overdue.",
+            Modifier.alpha(if (startAt.isBefore(LocalDateTime.now(zone))) 1f else 0f),
+            style = MaterialTheme.typography.bodySmall, color = NW.Amber,
+        )
 
         // ---- Alert first
         Caption("Alert", Modifier.padding(top = 4.dp))
@@ -266,6 +280,7 @@ private fun WhenForm(
             else OutlinedButton(onClick = onDismiss, Modifier.weight(1f).height(52.dp)) { Text("Cancel") }
             Button(
                 onClick = {
+                    keyboard?.hide()
                     onSave(tag, startAt.atZone(zone).toInstant().toEpochMilli(), repeatUnit?.let { RepeatRule(every, it, mode) }, level, offsets.toList())
                 },
                 modifier = Modifier.weight(2f).height(52.dp),

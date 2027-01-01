@@ -14,8 +14,8 @@ android {
         applicationId = "com.noteworky.app"
         minSdk = 26 // Android 8.0
         targetSdk = 36
-        versionCode = 3
-        versionName = "2.0.0"
+        versionCode = 4
+        versionName = "2.0.1"
     }
 
     // One debug key for every machine (laptop, CI, cloud). Android refuses to update an app

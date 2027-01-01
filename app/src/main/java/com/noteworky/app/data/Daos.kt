@@ -61,6 +61,10 @@ interface ScheduleDao {
     @Query("SELECT * FROM schedules WHERE deletedAt IS NULL")
     suspend fun all(): List<ScheduleEntity>
 
+    /** Reminders that can still ring: their note is neither deleted nor finished. */
+    @Query("SELECT s.* FROM schedules s JOIN notes n ON n.id = s.noteId WHERE s.deletedAt IS NULL AND n.deletedAt IS NULL AND n.finishedAt IS NULL")
+    suspend fun live(): List<ScheduleEntity>
+
     @Query("SELECT * FROM schedules WHERE noteId = :noteId AND deletedAt IS NULL")
     fun observeForNote(noteId: String): Flow<List<ScheduleEntity>>
 
@@ -88,6 +92,14 @@ interface ShopDao {
     suspend fun item(id: String): ItemEntity?
 
     @Upsert suspend fun upsertItem(item: ItemEntity)
+
+    @Query(
+        """UPDATE items SET deletedAt = :now, updatedAt = :now WHERE deletedAt IS NULL
+           AND id NOT IN (SELECT itemId FROM purchases WHERE deletedAt IS NULL AND itemId IS NOT NULL)
+           AND id NOT IN (SELECT itemId FROM item_stores WHERE deletedAt IS NULL)
+           AND id NOT IN (SELECT itemId FROM blocks WHERE deletedAt IS NULL AND itemId IS NOT NULL)""",
+    )
+    suspend fun pruneOrphanItems(now: Long): Int
 
     @Query("SELECT * FROM stores WHERE deletedAt IS NULL ORDER BY name COLLATE NOCASE")
     fun observeStores(): Flow<List<StoreEntity>>

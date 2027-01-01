@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import java.time.ZoneId
 
 data class NoteUi(
@@ -71,7 +72,10 @@ class NoteViewModel(
     private val undo = Channel<Undo>(Channel.BUFFERED)
     val undos = undo.receiveAsFlow()
 
-    private fun go(block: suspend () -> Unit) { viewModelScope.launch { block() } }
+    // One write at a time, in order. Found on a phone: "Tur dal 2kg" typed then the line left
+    // ran commitLine before the last keystroke's save, so the "2kg" stayed in the name.
+    private val writes = kotlinx.coroutines.sync.Mutex()
+    private fun go(block: suspend () -> Unit) { viewModelScope.launch { writes.withLock { block() } } }
 
     fun setTitle(t: String) = go { repo.setTitle(noteId, t) }
     fun addTag(t: Tag) = go { repo.addTag(noteId, t) }
