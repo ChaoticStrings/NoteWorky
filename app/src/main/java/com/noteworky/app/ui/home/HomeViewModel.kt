@@ -124,11 +124,16 @@ class HomeViewModel(private val repo: Repository) : ViewModel() {
     // ------------------------------------------------------------ building rows
 
     private fun build(all: List<NoteFull>, t: Tag?, q: String, now: LocalDateTime): HomeState {
+        val needle = q.trim().lowercase()
+        fun matches(n: NoteFull) = needle.isEmpty() || n.note.title.lowercase().contains(needle) ||
+            n.blocks.any { it.text.lowercase().contains(needle) || it.caption.lowercase().contains(needle) } ||
+            (n.note.place?.lowercase()?.contains(needle) == true)
         val inTab = all.filter { t == null || t in it.tags }
         val live = inTab.filterNot { it.finished }
         val byScheduleId = live.flatMap { n -> n.schedules.map { it.id to (n to it) } }.toMap()
         // A tab's Today shows its own tag's times (plus a note's untagged reminder).
-        val entries = live.flatMap { n ->
+        // Search narrows Today too (found on a phone: a search for "ZZ" still showed Medicine there).
+        val entries = live.filter(::matches).flatMap { n ->
             n.schedules.filter { it.isActive() && (t == null || it.tag == t || it.tag == null) }
                 .map { s -> TodayPlanner.Entry(s.id, Fmt.local(s.whenAt), s.offsets(), done = false) }
         }
@@ -140,22 +145,18 @@ class HomeViewModel(private val repo: Repository) : ViewModel() {
                 title = n.note.title.ifBlank { "Untitled note" },
                 caption = when {
                     shown.overdue && !isToday -> "Overdue · " + Fmt.inDays(s.whenAt)
-                    isToday -> if (s.tag == null || s.tag == Tag.APPOINTMENT) "Today · " + Fmt.time(s.whenAt) else "Due today"
+                    isToday -> (if (s.tag == null || s.tag == Tag.APPOINTMENT) "Today · " else "Due today · ") + Fmt.time(s.whenAt)
                     else -> Fmt.dayLong(s.whenAt)
                 },
                 subtitle = listOfNotNull(
                     Fmt.repeat(s),
-                    n.note.place.takeIf { s.tag == Tag.APPOINTMENT },
+                    n.note.place,
                     Fmt.inDays(s.whenAt).takeIf { !isToday && !shown.overdue },
                 ).joinToString(" · "),
                 overdue = shown.overdue,
                 tag = s.tag,
             )
         }
-        val needle = q.trim().lowercase()
-        fun matches(n: NoteFull) = needle.isEmpty() || n.note.title.lowercase().contains(needle) ||
-            n.blocks.any { it.text.lowercase().contains(needle) || it.caption.lowercase().contains(needle) } ||
-            (n.note.place?.lowercase()?.contains(needle) == true)
         val rows = live.filter(::matches).map(::row)
         val done = inTab.filter { it.finished && matches(it) }.map(::row)
         return HomeState(t, today, rows, done, q, empty = all.none { !it.finished }, loaded = true)

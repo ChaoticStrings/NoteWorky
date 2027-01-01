@@ -115,6 +115,8 @@ object Notifications {
             .setContentIntent(openNote(context, note.note.id))
             .addAction(0, "Done", op(context, s, ReminderContract.OP_DONE))
             .addAction(0, "Snooze 10 min", op(context, s, ReminderContract.OP_SNOOZE))
+            .addExtras(android.os.Bundle().apply { putString(EXTRA_SCHEDULE, s.id) })
+        if (s.alertLevel == AlertLevel.PERSISTS) b.setDeleteIntent(op(context, s, OP_DISMISSED))
 
         if (full) {
             val fsIntent = FullScreenBridge.baseIntent(context).apply {
@@ -149,13 +151,52 @@ object Notifications {
         val n = b.build()
         if (full) n.flags = n.flags or Notification.FLAG_INSISTENT
         try {
-            NotificationManagerCompat.from(context).notify(nid, n)
+            NotificationManagerCompat.from(context).notify(TAG, nid, n)
         } catch (_: SecurityException) {
             // Permission revoked between the check and the post. Nothing else to do.
         }
     }
 
-    fun cancel(context: Context, scheduleId: String) = NotificationManagerCompat.from(context).cancel(idFor(scheduleId))
+    fun cancel(context: Context, scheduleId: String) = NotificationManagerCompat.from(context).run {
+        cancel(TAG, idFor(scheduleId))
+        cancel(idFor(scheduleId)) // v1 posted without a tag
+    }
+
+    /**
+     * Takes down every NoteWorky notification whose reminder is no longer live: the note was
+     * deleted or finished, or the time was done. Found on a phone: deleting a note could leave
+     * its notification behind. Each one carries its schedule id as the tag, so this can check.
+     */
+    suspend fun sweep(context: Context, repo: com.noteworky.app.data.Repository) {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm.activeNotifications.filter { it.tag == TAG }.forEach { sbn ->
+            val id = sbn.notification.extras.getString(EXTRA_SCHEDULE) ?: return@forEach nm.cancel(sbn.tag, sbn.id)
+            val s = repo.schedule(id)
+            val alive = s != null && s.deletedAt == null && s.completedAt == null &&
+                repo.noteFull(s.noteId)?.finished == false
+            if (!alive) nm.cancel(sbn.tag, sbn.id)
+        }
+    }
+
+    /**
+     * Android 14+ lets people swipe away even "ongoing" notifications on an unlocked phone, so
+     * the ongoing flag alone no longer keeps Persists in place. When one is swiped away, this puts
+     * it straight back (quietly), as long as the reminder is still live. Done and Snooze remove it.
+     */
+    suspend fun onDismissed(context: Context, repo: com.noteworky.app.data.Repository, scheduleId: String) {
+        val s = repo.schedule(scheduleId) ?: return
+        if (s.deletedAt != null || s.completedAt != null || s.alertLevel != AlertLevel.PERSISTS) return
+        if (s.snoozedUntil != null && s.snoozedUntil > System.currentTimeMillis()) return
+        val until = persistUntil(s)
+        if (until != null && until <= System.currentTimeMillis()) return
+        val note = repo.noteFull(s.noteId) ?: return
+        if (note.finished) return
+        show(context, note, s, repo.lineEstimates(note), silent = true)
+    }
+
+    private const val TAG = "nw"
+    private const val EXTRA_SCHEDULE = "com.noteworky.schedule"
+    const val OP_DISMISSED = "dismissed"
 
     private fun openNote(context: Context, noteId: String) = PendingIntent.getActivity(
         context, noteId.hashCode(),

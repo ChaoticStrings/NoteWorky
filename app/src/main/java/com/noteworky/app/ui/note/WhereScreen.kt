@@ -45,6 +45,9 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.noteworky.app.place.Places
@@ -81,6 +84,7 @@ fun WhereScreen(
     var lng by remember { mutableStateOf(initialLng) }
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
 
     fun applyLink(raw: String) {
         val url = MapsLink.findUrl(raw) ?: return
@@ -111,12 +115,19 @@ fun WhereScreen(
                 }
                 OutlinedTextField(
                     value = text,
-                    onValueChange = { v -> text = v; if (MapsLink.findUrl(v) != null) applyLink(v) },
+                    onValueChange = { v ->
+                        // Read a link only when it arrives in one go (a paste). Found on a phone: typing one
+                        // letter by letter was read half-finished and the label came out as "Gateway+of+India/@18.92…".
+                        val pasted = v.length - text.length > 1
+                        text = v
+                        if (pasted && MapsLink.findUrl(v) != null) applyLink(v)
+                    },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     placeholder = { Text("Place, address or Google Maps link") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = {
+                        if (MapsLink.findUrl(text) != null) { applyLink(text); return@KeyboardActions }
                         busy = true
                         scope.launch {
                             val f = Places.geocode(context, text)
@@ -127,7 +138,9 @@ fun WhereScreen(
                     trailingIcon = { Icon(Icons.Outlined.Search, null, tint = NW.InkSoft) },
                 )
                 note?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = NW.Amber) }
-                Box(Modifier.weight(1f).fillMaxWidth().padding(16.dp)) {
+                // clipToBounds: osmdroid's View ignores its bounds inside a dialog window and drew
+                // over the whole screen on a phone, hiding the text box and Save.
+                Box(Modifier.weight(1f).fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(16.dp)).clipToBounds()) {
                     PinMap(lat, lng) { a, b -> lat = a; lng = b; note = null; if (text.isBlank()) text = "Dropped pin" }
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -142,7 +155,7 @@ fun WhereScreen(
                     ) { Icon(Icons.Outlined.Map, null); Text(" Open in Maps") }
                     if (initialLabel != null) OutlinedButton(onClick = { onSave(null, null, null) }, Modifier.weight(1f)) { Text("Remove") }
                     Button(
-                        onClick = { onSave(text, lat, lng) }, modifier = Modifier.weight(1f),
+                        onClick = { keyboard?.hide(); onSave(text, lat, lng) }, modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(containerColor = NW.Teal, contentColor = NW.OnTeal),
                     ) { Text("Save") }
                 }
@@ -193,5 +206,5 @@ private fun PinMap(lat: Double?, lng: Double?, onPick: (Double, Double) -> Unit)
         }
         map.invalidate()
     }
-    AndroidView({ map }, Modifier.fillMaxSize())
+    AndroidView({ map }, Modifier.fillMaxSize().clipToBounds())
 }

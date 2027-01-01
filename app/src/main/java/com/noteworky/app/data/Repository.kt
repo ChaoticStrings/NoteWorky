@@ -182,7 +182,11 @@ class Repository(
         schedules.forNote(noteId).filter { it.completedAt != null && it.whenAt > now() }.forEach { restoreSchedule(it.copy(completedAt = null)) }
     }
 
-    /** A fresh copy right above the original. Ticks stay, but purchases belong to the original only. */
+    /**
+     * A fresh copy right above the original. Ticks stay, but purchases belong to the original only.
+     * The copy keeps its times but rings quietly (found on a phone: an exact copy fired a second
+     * alert at the same minute), and its title says it's a copy so the two can be told apart.
+     */
     suspend fun duplicate(noteId: String): String? {
         val src = noteFull(noteId) ?: return null
         val id = newId()
@@ -193,19 +197,25 @@ class Repository(
         db.withTransaction {
             notes.upsert(
                 src.note.copy(
-                    id = id, sortKey = Ordering.between(above, src.note.sortKey), finishedAt = null,
+                    id = id, title = copyTitle(src.note.title), sortKey = Ordering.between(above, src.note.sortKey), finishedAt = null,
                     createdAt = t, updatedAt = t, deletedAt = null,
                 ),
             )
             src.tags.forEachIndexed { i, tag -> notes.upsertTag(NoteTagEntity(newId(), id, tag, i, t, t)) }
             src.blocks.forEach { b -> blocks.upsert(b.copy(id = newId(), noteId = id, purchaseId = null, createdAt = t, updatedAt = t)) }
             src.schedules.forEach { s ->
-                val c = s.copy(id = newId(), noteId = id, snoozedUntil = null, createdAt = t, updatedAt = t)
+                val c = s.copy(id = newId(), noteId = id, snoozedUntil = null, alertLevel = AlertLevel.QUIET, createdAt = t, updatedAt = t)
                 schedules.upsert(c); copies += c
             }
         }
         copies.forEach { onScheduleChanged(it) }
         return id
+    }
+
+    private fun copyTitle(t: String) = when {
+        t.isBlank() -> t
+        t.endsWith(" (copy)") -> t
+        else -> "$t (copy)"
     }
 
     /** Drag to reorder. [toIndex] is the slot in the full list, as shown in the All tab. */
@@ -285,9 +295,11 @@ class Repository(
         val b = blocks.block(blockId) ?: return
         val clean = text.take(MAX_BLOCK)
         var itemId = b.itemId
-        // A shopping line is linked to its catalogue item by name. Renaming the line relinks it.
+        // A shopping line is linked to its catalogue item by name. While typing it only links to an
+        // item that already exists: found on a phone, creating one per keystroke filled the
+        // suggestions with "Tur dal 5", "Tur dal 50". New items are made in commitLine (on leaving the line).
         if (b.kind == BlockKind.CHECK && hasTag(b.noteId, Tag.SHOPPING)) {
-            itemId = if (clean.isBlank()) null else itemFor(LineParser.parse(clean).name).id
+            itemId = if (clean.isBlank()) null else shop.itemByName(LineParser.parse(clean).name.trim())?.id
         }
         blocks.upsert(b.copy(text = clean, itemId = itemId, updatedAt = now()))
         touch(b.noteId)
@@ -317,11 +329,23 @@ class Repository(
     suspend fun commitLine(blockId: String) {
         val b = blocks.block(blockId) ?: return
         if (b.kind != BlockKind.CHECK || !hasTag(b.noteId, Tag.SHOPPING)) return
+        if (b.text.isBlank()) return
         val parsed = LineParser.parse(b.text)
-        val qty = parsed.qty ?: return
-        setBlockText(blockId, parsed.name)
-        setQty(blockId, qty)
+        val itemId = itemFor(parsed.name).id
+        val qty = parsed.qty
+        blocks.upsert(
+            b.copy(
+                text = if (qty != null) parsed.name else b.text, itemId = itemId, updatedAt = now(),
+            ),
+        )
+        if (qty != null) setQty(blockId, qty)
     }
+
+    /**
+     * Catalogue items nothing points to: no purchase, no store, no line. Made by v2.0 for every
+     * keystroke of a new line; removed at start-up so they leave the suggestions.
+     */
+    suspend fun pruneOrphanItems(): Int = shop.pruneOrphanItems(now())
 
     suspend fun setLinePrice(blockId: String, pricePaise: Long?) {
         val b = blocks.block(blockId) ?: return
@@ -335,6 +359,8 @@ class Repository(
      * optional price) and un-ticking removes it again, so mistakes cost nothing (story 13).
      */
     suspend fun toggleCheck(blockId: String, atStoreId: String? = null) {
+        val raw = blocks.block(blockId) ?: return
+        if (raw.kind == BlockKind.CHECK && raw.itemId == null && raw.text.isNotBlank() && !raw.checked && hasTag(raw.noteId, Tag.SHOPPING)) commitLine(blockId)
         val b = blocks.block(blockId) ?: return
         val t = now()
         db.withTransaction {
@@ -463,6 +489,7 @@ class Repository(
     }
 
     suspend fun allSchedules() = schedules.all()
+    suspend fun liveSchedules() = schedules.live()
     suspend fun schedule(id: String) = schedules.schedule(id)
 
     // ---------------------------------------------------------------- shopping

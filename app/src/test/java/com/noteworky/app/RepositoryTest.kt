@@ -237,13 +237,14 @@ class RepositoryTest {
         repo.createNote(emptyList(), false, "Newer")
         val copy = repo.duplicate(id)!!
         val c = repo.noteFull(copy)!!
-        assertEquals("Groceries", c.note.title)
+        assertEquals("Groceries (copy)", c.note.title)
         assertEquals(listOf(Tag.SHOPPING), c.tags)
         assertEquals("Rice", c.checks.single().text)
         assertNull(c.checks.single().purchaseId)
         assertEquals(1, c.schedules.size)
         assertTrue(c.schedules.single().id != repo.noteFull(id)!!.schedules.single().id)
-        assertEquals(listOf("Newer", "Groceries", "Groceries"), repo.observeAllNotes().first().map { it.note.title })
+        assertEquals(AlertLevel.QUIET, c.schedules.single().alertLevel)
+        assertEquals(listOf("Newer", "Groceries (copy)", "Groceries"), repo.observeAllNotes().first().map { it.note.title })
         assertEquals(copy, repo.observeAllNotes().first()[1].note.id)
     }
 
@@ -260,6 +261,39 @@ class RepositoryTest {
         val t = repo.addBlock(task, BlockKind.CHECK, "Buy 2kg rice")
         repo.commitLine(t)
         assertEquals("Buy 2kg rice", db.blocks().block(t)!!.text)
+    }
+
+    @Test fun `typing a new line letter by letter makes one item, not one per keystroke`() = runTest {
+        val id = repo.createNote(listOf(Tag.SHOPPING), false, "Groceries")
+        val line = repo.addBlock(id, BlockKind.CHECK, "")
+        var typed = ""
+        "Tur dal 2kg".forEach { ch -> typed += ch; repo.setBlockText(line, typed) }
+        repo.commitLine(line)
+        val names = db.shop().observeItems().first().map { it.name }
+        assertEquals(listOf("Tur dal"), names)
+        val b = db.blocks().block(line)!!
+        assertEquals("Tur dal", b.text)
+        assertEquals(com.noteworky.core.Qty(2000, com.noteworky.core.QtyUnit.G), b.qty)
+    }
+
+    @Test fun `start-up removes items nothing points to, and keeps bought ones`() = runTest {
+        val id = repo.createNote(listOf(Tag.SHOPPING), false, "Groceries")
+        repo.itemFor("Tur dal 5"); repo.itemFor("Tur dal 50")
+        val line = repo.addBlock(id, BlockKind.CHECK, "Tur dal")
+        repo.toggleCheck(line)
+        repo.itemFor("Rice") // linked by an open line below
+        repo.addBlock(id, BlockKind.CHECK, "Rice")
+        assertEquals(2, repo.pruneOrphanItems())
+        assertEquals(listOf("Rice", "Tur dal"), db.shop().observeItems().first().map { it.name })
+    }
+
+    @Test fun `ticking a line that was never left still links its item`() = runTest {
+        val id = repo.createNote(listOf(Tag.SHOPPING), false, "Groceries")
+        val line = repo.addBlock(id, BlockKind.CHECK, "")
+        repo.setBlockText(line, "Ghee 1L")
+        repo.toggleCheck(line)
+        val p = db.shop().observePurchases().first().single()
+        assertEquals("Ghee", db.shop().item(p.itemId)!!.name)
     }
 
     @Test fun `ticking records the amount, the line total and the store it was ticked under`() = runTest {

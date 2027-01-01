@@ -60,6 +60,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
                     val until = ReminderPlanner.snooze(now, choice) ?: now.plusMinutes(10)
                     repo.snooze(scheduleId, ReminderPlanner.toEpochMillis(until, zone))
                 }
+                Notifications.OP_DISMISSED -> Notifications.onDismissed(context, repo, scheduleId)
                 ReminderContract.OP_TOGGLE_ITEM ->
                     intent.getStringExtra(ReminderContract.EXTRA_BLOCK_ID)?.let { repo.toggleCheck(it) }
             }
@@ -72,7 +73,7 @@ class RescheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         work(context) {
             val app = context.app
-            val all = app.repository.allSchedules()
+            val all = app.repository.liveSchedules()
             app.scheduler.rescheduleAll(all)
             Notifications.restorePersistent(context, app.repository, all)
         }
