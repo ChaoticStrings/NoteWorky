@@ -31,9 +31,10 @@ object ShoppingPlan {
     }
 
     data class Plan(val groups: List<Group>, val byBlock: Map<String, LinePlan>) {
-        val open get() = groups.sumOf { it.lines.size }
+        // The blank row that Enter leaves for the next item is shown, but isn't an item yet.
+        val open get() = groups.sumOf { g -> g.lines.count { it.block.text.isNotBlank() } }
         val totalPaise get() = groups.sumOf { it.subtotalPaise }
-        val unpriced get() = groups.sumOf { g -> g.lines.count { it.estimatePaise == null } }
+        val unpriced get() = groups.sumOf { g -> g.lines.count { it.estimatePaise == null && it.block.text.isNotBlank() } }
         val hasStores get() = groups.any { it.storeId != null }
     }
 

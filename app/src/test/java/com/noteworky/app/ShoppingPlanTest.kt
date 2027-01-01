@@ -41,6 +41,15 @@ class ShoppingPlanTest {
         assertEquals(60000L, plan.totalPaise)
     }
 
+    @Test fun `the blank row left by Enter is not counted as an item`() {
+        val blank = line(null).copy(text = "")
+        val rice = line("rice")
+        val plan = ShoppingPlan.plan(listOf(rice, blank), emptyList(), emptyList(), zone)
+        assertEquals(1, plan.open)
+        assertEquals(1, plan.unpriced)
+        assertEquals(2, plan.groups.sumOf { it.lines.size }) // still drawn, so it can be typed in
+    }
+
     @Test fun `unknown items stay on their own, last, and are counted as unpriced`() {
         val known = line("rice")
         val bulb = line(null)
