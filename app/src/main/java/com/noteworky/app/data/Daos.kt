@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface NoteDao {
-    @Query("SELECT * FROM notes WHERE deletedAt IS NULL ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM notes WHERE deletedAt IS NULL ORDER BY sortKey, createdAt DESC")
     fun observeNotes(): Flow<List<NoteEntity>>
 
     @Query("SELECT * FROM notes WHERE id = :id")
@@ -17,6 +17,12 @@ interface NoteDao {
     suspend fun note(id: String): NoteEntity?
 
     @Upsert suspend fun upsert(note: NoteEntity)
+
+    @Query("SELECT * FROM notes WHERE deletedAt IS NULL ORDER BY sortKey, createdAt DESC")
+    suspend fun allNotes(): List<NoteEntity>
+
+    @Query("UPDATE notes SET sortKey = :key, updatedAt = :at WHERE id = :id")
+    suspend fun setSortKey(id: String, key: Double, at: Long)
 
     @Query("SELECT * FROM note_tags WHERE deletedAt IS NULL ORDER BY position")
     fun observeAllTags(): Flow<List<NoteTagEntity>>

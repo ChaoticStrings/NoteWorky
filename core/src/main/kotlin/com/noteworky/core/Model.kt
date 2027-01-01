@@ -34,4 +34,4 @@ data class RepeatRule(val every: Int, val unit: RepeatUnit, val mode: RepeatMode
  * until Done or Snooze. FULL_SCREEN: an alarm screen, only if the optional
  * full-screen module is installed and Android allows it.
  */
-enum class AlertLevel { QUIET, NOTIFY, FULL_SCREEN }
+enum class AlertLevel { QUIET, NOTIFY, PERSISTS, FULL_SCREEN }

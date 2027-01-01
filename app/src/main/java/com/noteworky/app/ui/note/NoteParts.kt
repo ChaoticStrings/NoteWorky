@@ -113,119 +113,6 @@ fun TitleField(initial: String, onChange: (String) -> Unit, autoFocus: Boolean) 
     )
 }
 
-// ------------------------------------------------------------------ primary cards
-
-@Composable
-fun ShoppingCard(ui: NoteUi, vm: NoteViewModel) {
-    val note = ui.note ?: return
-    val est = ui.estimate ?: return
-    var addStore by remember { mutableStateOf(false) }
-    val open = note.checks.count { !it.checked && it.text.isNotBlank() }
-    val itemIds = note.checks.mapNotNull { it.itemId }.toSet()
-    // Stores that sell something on this list first, then the rest.
-    val linked = ui.itemStores.filter { it.itemId in itemIds }.map { it.storeId }.toSet()
-    val stores = ui.stores.sortedByDescending { it.id in linked }
-    NWCard {
-        Caption("Estimated for what's left")
-        Text(Money.format(est.totalPaise), style = MaterialTheme.typography.headlineLarge, color = NW.Ink)
-        Text(
-            buildString {
-                append(if (open == 0) "Nothing left to buy" else "$open left")
-                if (est.unpricedLines > 0) append(" · ${est.unpricedLines} without a price")
-            },
-            style = MaterialTheme.typography.bodySmall, color = NW.InkSoft,
-        )
-        Spacer(Modifier.height(12.dp))
-        Caption("Shopping at")
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            stores.forEach { s ->
-                val on = note.note.shopStoreId == s.id
-                Pill(s.name, on, { vm.setShopStore(if (on) null else s.id) })
-            }
-            Pill("+ Store", false, { addStore = true })
-        }
-        if (note.note.shopStoreId != null) {
-            Text("Ticked items are saved as bought here.", style = MaterialTheme.typography.bodySmall, color = NW.InkSoft, modifier = Modifier.padding(top = 6.dp))
-        }
-    }
-    if (addStore) TextPrompt("Add a store", "Store name, e.g. MedPlus, Kothrud", onDismiss = { addStore = false }) { vm.addStore(it); addStore = false }
-}
-
-@Composable
-fun TaskCard(s: ScheduleEntity?, onSet: () -> Unit, onDone: () -> Unit, onReopen: () -> Unit) {
-    NWCard {
-        Caption("Due", color = NW.Amber)
-        if (s == null) {
-            Text("No due date yet", style = MaterialTheme.typography.titleLarge)
-            TextButton(onClick = onSet) { Text("Set a due date") }
-            return@NWCard
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(Fmt.dayLong(s.whenAt), style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    if (s.completedAt != null) "Done " + Fmt.dayInline(s.completedAt) else Fmt.inDays(s.whenAt).replaceFirstChar { it.uppercase() },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (s.completedAt == null && s.whenAt < System.currentTimeMillis()) NW.Amber else NW.InkSoft,
-                )
-            }
-            if (s.completedAt == null) {
-                Button(onClick = onDone, colors = ButtonDefaults.buttonColors(containerColor = NW.Teal), modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") }
-            } else {
-                OutlinedButton(onClick = onReopen) { Text("Reopen") }
-            }
-        }
-        s.lastDoneAt?.let { last ->
-            Text(
-                "Last done ${Fmt.dayInline(last)}." + when (s.repeatMode) {
-                    com.noteworky.core.RepeatMode.FIXED -> " Repeats on fixed dates, so lateness does not move it."
-                    com.noteworky.core.RepeatMode.FROM_DONE -> " The next date counts from then."
-                    null -> ""
-                },
-                style = MaterialTheme.typography.bodySmall, color = NW.InkSoft, modifier = Modifier.padding(top = 8.dp),
-            )
-        }
-    }
-}
-
-@Composable
-fun AppointmentCard(s: ScheduleEntity?, onSet: () -> Unit, onAddCode: () -> Unit) {
-    NWCard {
-        if (s == null) {
-            Caption("Starts at", color = NW.Indigo)
-            Text("No time yet", style = MaterialTheme.typography.titleLarge)
-            TextButton(onClick = onSet) { Text("Set the time") }
-            return@NWCard
-        }
-        val start = Fmt.local(s.whenAt)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(
-                Modifier.clip(RoundedCornerShape(14.dp)).background(NW.IndigoSoft).padding(horizontal = 14.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(DateTimeFormatter.ofPattern("EEE").format(start).uppercase(), style = MaterialTheme.typography.labelSmall, color = NW.Indigo)
-                Text(start.dayOfMonth.toString(), style = MaterialTheme.typography.headlineMedium, color = NW.Indigo)
-                Text(DateTimeFormatter.ofPattern("MMM").format(start), style = MaterialTheme.typography.labelSmall, color = NW.Indigo)
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(Fmt.time(s.whenAt) + (s.endAt?.let { " to " + Fmt.time(it) } ?: ""), style = MaterialTheme.typography.titleLarge)
-                s.place?.let {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Place, null, Modifier.size(16.dp), tint = NW.InkSoft)
-                        Text(it, style = MaterialTheme.typography.bodyMedium, color = NW.InkSoft, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Text(Fmt.inDays(s.whenAt).replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodySmall, color = NW.InkSoft)
-            }
-        }
-        TextButton(onClick = onAddCode, modifier = Modifier.padding(top = 4.dp)) {
-            Icon(Icons.Outlined.Add, null, Modifier.size(18.dp)); Text(" Booking ID")
-        }
-    }
-}
-
 // ------------------------------------------------------------------ blocks
 
 @Composable
@@ -250,88 +137,12 @@ fun TextBlock(b: BlockEntity, focusMe: Boolean, vm: NoteViewModel) {
 }
 
 @Composable
-fun CheckRow(
-    b: BlockEntity,
-    shopping: Boolean,
-    lastPrices: Map<String, Long>,
-    focusMe: Boolean,
-    vm: NoteViewModel,
-    onOpenItem: (String) -> Unit,
-) {
-    var text by remember(b.id) { mutableStateOf(b.text) }
-    var menu by remember { mutableStateOf(false) }
-    var askPrice by remember { mutableStateOf(false) }
-    var askQty by remember { mutableStateOf(false) }
-    val fr = remember { FocusRequester() }
-    LaunchedEffect(focusMe) { if (focusMe) runCatching { fr.requestFocus() }.also { vm.focus.value = null } }
-    val price = b.pricePaise ?: b.itemId?.let(lastPrices::get)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        TickBox(b.checked, text.ifBlank { "item" }, onToggle = { vm.toggle(b.id) })
-        Column(Modifier.weight(1f)) {
-            BasicTextField(
-                value = text,
-                onValueChange = { v ->
-                    // Lines wrap now (field bug: long items were cut off), so Enter is caught here.
-                    val lines = com.noteworky.core.Checklist.splitOnEnter(v)
-                    if (lines[0] != text) { text = lines[0]; vm.setText(b.id, lines[0]) }
-                    lines.drop(1).forEach { vm.add(com.noteworky.app.data.BlockKind.CHECK, it) }
-                },
-                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp).focusRequester(fr),
-                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                    color = if (b.checked) NW.InkSoft else NW.Ink,
-                    textDecoration = if (b.checked) TextDecoration.LineThrough else null,
-                ),
-                cursorBrush = SolidColor(NW.Teal),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                decorationBox = { inner -> Box { if (text.isEmpty()) Text("Item", color = NW.InkSoft.copy(alpha = 0.6f)); inner() } },
-            )
-            if (shopping && b.quantity > 1) Text("× ${b.quantity}", style = MaterialTheme.typography.bodySmall, color = NW.InkSoft)
-        }
-        if (shopping) {
-            Text(
-                price?.let { Money.format(it * b.quantity) } ?: "+ price",
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { askPrice = true }.padding(horizontal = 8.dp, vertical = 10.dp),
-                style = MaterialTheme.typography.labelLarge,
-                color = when {
-                    price == null -> NW.InkSoft
-                    b.pricePaise == null -> NW.InkSoft // last time's price, an estimate
-                    else -> NW.Ink
-                },
-            )
-        }
-        Box {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More for ${text.ifBlank { "item" }}", tint = NW.InkSoft) }
-            DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                if (shopping) {
-                    DropdownMenuItem(text = { Text("Price paid") }, onClick = { menu = false; askPrice = true })
-                    DropdownMenuItem(text = { Text("Quantity") }, onClick = { menu = false; askQty = true })
-                    b.itemId?.let { id -> DropdownMenuItem(text = { Text("Stores and price history") }, onClick = { menu = false; onOpenItem(id) }) }
-                }
-                DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; vm.delete(b.id, text.ifBlank { "item" }) })
-            }
-        }
-    }
-    if (askPrice) TextPrompt(
-        "Price for ${text.ifBlank { "this item" }}", "₹ per item (optional)",
-        initial = b.pricePaise?.let { Money.format(it).removePrefix("₹") } ?: "",
-        keyboard = KeyboardType.Decimal,
-        validate = { it.isBlank() || Money.parse(it) != null },
-        onDismiss = { askPrice = false },
-    ) { vm.setPrice(b.id, Money.parse(it)); askPrice = false }
-    if (askQty) TextPrompt(
-        "How many?", "Quantity", initial = b.quantity.toString(), keyboard = KeyboardType.Number,
-        validate = { it.toIntOrNull()?.let { n -> n in 1..999 } == true },
-        onDismiss = { askQty = false },
-    ) { vm.setQuantity(b.id, it.toInt()); askQty = false }
-}
-
-@Composable
 fun CodeBlock(b: BlockEntity, vm: NoteViewModel) {
     val clip = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     NWCard {
-        Caption("Booking ID · tap to edit")
+        Caption("Booking ID")
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(b.text, Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { editing = true }, fontFamily = FontFamily.Monospace, fontSize = 22.sp, color = NW.Ink)
             TextButton(onClick = { clip.setText(AnnotatedString(b.text)); copied = true }) {
@@ -367,75 +178,9 @@ fun PeopleRow(people: List<BlockEntity>, vm: NoteViewModel) {
     }
 }
 
-/** Attach always opens the multi-select picker: one file or six land in the same grid. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun FilesGrid(files: List<BlockEntity>, vm: NoteViewModel, onAdd: () -> Unit) {
-    val context = LocalContext.current
-    var showing by remember { mutableStateOf<BlockEntity?>(null) }
-    var renaming by remember { mutableStateOf<BlockEntity?>(null) }
-    Column {
-        Caption("Files · ${files.size}")
-        Spacer(Modifier.height(6.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            files.forEach { f ->
-                val isImage = f.mimeType?.startsWith("image/") == true
-                Surface(
-                    onClick = {
-                        if (isImage) showing = f
-                        else try { context.startActivity(vm.viewIntent(f.filePath!!, f.mimeType)) } catch (_: ActivityNotFoundException) {
-                            Toast.makeText(context, "No app on this phone can open this file.", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp), color = NW.Card, border = BorderStroke(1.dp, NW.Line),
-                    modifier = Modifier.size(width = 104.dp, height = 112.dp),
-                ) {
-                    Column {
-                        Box(Modifier.fillMaxWidth().height(74.dp).background(NW.Faint), contentAlignment = Alignment.Center) {
-                            val thumb = if (isImage && f.filePath != null) rememberThumb(vm.file(f.filePath)) else null
-                            if (thumb != null) Image(thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                            else Icon(Icons.Outlined.Description, null, tint = NW.InkSoft)
-                        }
-                        Text(
-                            f.text, Modifier.fillMaxSize().clickable { renaming = f }.padding(6.dp),
-                            style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-            Surface(onClick = onAdd, shape = RoundedCornerShape(12.dp), color = NW.Faint, modifier = Modifier.size(width = 104.dp, height = 112.dp)) {
-                Box(contentAlignment = Alignment.Center) { Text("+ Add files", color = NW.InkSoft, style = MaterialTheme.typography.labelMedium) }
-            }
-        }
-        Text("Tap a file to open it. Tap its name to rename or remove it.", style = MaterialTheme.typography.bodySmall, color = NW.InkSoft, modifier = Modifier.padding(top = 6.dp))
-    }
-    renaming?.let { f ->
-        // Only pictures had a Delete (in full screen), so other files could never leave a note.
-        TextPrompt(
-            "Rename file", "Name", initial = f.text, capitalization = KeyboardCapitalization.None,
-            onRemove = { vm.delete(f.id, f.text); renaming = null },
-            onDismiss = { renaming = null },
-        ) {
-            vm.setText(f.id, it); renaming = null
-        }
-    }
-    showing?.let { f ->
-        Dialog(onDismissRequest = { showing = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(Modifier.fillMaxSize().background(Color.Black).clickable { showing = null }, contentAlignment = Alignment.Center) {
-                val big = rememberThumb(vm.file(f.filePath!!), maxPx = 2048)
-                if (big != null) Image(big, f.text, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                Row(Modifier.align(Alignment.TopEnd).padding(12.dp)) {
-                    TextButton(onClick = { vm.delete(f.id, f.text); showing = null }) { Text("Delete", color = Color.White) }
-                    IconButton(onClick = { showing = null }) { Icon(Icons.Outlined.Close, "Close", tint = Color.White) }
-                }
-            }
-        }
-    }
-}
-
 /** Decodes a downscaled bitmap off the main thread. Full-size photos would run out of memory. */
 @Composable
-private fun rememberThumb(file: File, maxPx: Int = 320): ImageBitmap? {
+fun rememberThumb(file: File, maxPx: Int = 320): ImageBitmap? {
     val state by produceState<ImageBitmap?>(null, file, maxPx) {
         value = withContext(Dispatchers.IO) {
             runCatching {

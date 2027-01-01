@@ -70,7 +70,7 @@ fun Caption(text: String, modifier: Modifier = Modifier, color: Color = NW.InkSo
 /** Round tick used everywhere a checklist appears. 48dp touch target. */
 @Composable
 fun TickBox(checked: Boolean, label: String, onToggle: () -> Unit, dark: Boolean = false) {
-    val ring = if (dark) (if (checked) NW.Mint else Color(0xFF7E9A93)) else (if (checked) NW.Teal else Color(0xFF8A9188))
+    val ring = if (dark) (if (checked) NW.Mint else Color(0xFF7E9A93)) else (if (checked) NW.Teal else NW.Outline)
     val fill = if (checked) ring else Color.Transparent
     Box(
         Modifier.size(48.dp).clip(CircleShape)
@@ -82,7 +82,7 @@ fun TickBox(checked: Boolean, label: String, onToggle: () -> Unit, dark: Boolean
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(24.dp).clip(CircleShape).background(fill).border(2.dp, ring, CircleShape), contentAlignment = Alignment.Center) {
-            if (checked) Icon(Icons.Outlined.Check, null, Modifier.size(16.dp), tint = if (dark) NW.Night else Color.White)
+            if (checked) Icon(Icons.Outlined.Check, null, Modifier.size(16.dp), tint = if (dark) NW.Night else NW.OnTeal)
         }
     }
 }
@@ -136,7 +136,7 @@ fun Pill(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifie
         border = BorderStroke(1.dp, if (selected) NW.Teal else NW.Line),
     ) {
         Box(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
-            Text(text, style = MaterialTheme.typography.labelLarge, color = if (selected) Color.White else NW.Ink)
+            Text(text, style = MaterialTheme.typography.labelLarge, color = if (selected) NW.OnTeal else NW.Ink)
         }
     }
 }

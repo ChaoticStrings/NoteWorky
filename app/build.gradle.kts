@@ -14,8 +14,8 @@ android {
         applicationId = "com.noteworky.app"
         minSdk = 26 // Android 8.0
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "2.0.0"
     }
 
     // One debug key for every machine (laptop, CI, cloud). Android refuses to update an app
@@ -49,6 +49,10 @@ android {
     buildFeatures { compose = true }
 
     testOptions { unitTests.isIncludeAndroidResources = true }
+
+    // MigrationTestHelper reads the exported schema JSON files as test assets.
+    // Robolectric reads assets from the merged debug variant, so the schemas go there (a few KB, debug builds only).
+    sourceSets.getByName("debug").assets.srcDir("$projectDir/schemas")
 }
 
 ksp {
@@ -79,6 +83,9 @@ dependencies {
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
     implementation(libs.kotlinx.coroutines.android)
+    // OpenStreetMap view for the Where picker. No API key, pure Java (no native libraries),
+    // so the APK grows by about 1 MB, not the 10+ MB a vector map SDK adds.
+    implementation(libs.osmdroid)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

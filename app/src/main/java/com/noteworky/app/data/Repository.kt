@@ -3,7 +3,10 @@ package com.noteworky.app.data
 import androidx.room.withTransaction
 import com.noteworky.core.AlertLevel
 import com.noteworky.core.AutoTagger
-import com.noteworky.core.PriceMath
+import com.noteworky.core.LineParser
+import com.noteworky.core.Ordering
+import com.noteworky.core.Qty
+import com.noteworky.core.QtyUnit
 import com.noteworky.core.ReminderPlanner
 import com.noteworky.core.RepeatCalculator
 import com.noteworky.core.RepeatMode
@@ -11,6 +14,7 @@ import com.noteworky.core.RepeatRule
 import com.noteworky.core.Tag
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.time.ZoneId
 import java.util.UUID
@@ -24,7 +28,11 @@ data class NoteFull(
 ) {
     fun schedule(tag: Tag?): ScheduleEntity? = schedules.firstOrNull { it.tag == tag }
     val checks get() = blocks.filter { it.kind == BlockKind.CHECK }
+    val finished get() = note.finishedAt != null
 }
+
+/** What a swipe-to-finish changed, so Undo can put it all back. */
+data class FinishOutcome(val before: NoteEntity, val schedulesBefore: List<ScheduleEntity>, val finishedNote: Boolean, val nextAt: Long?)
 
 fun ScheduleEntity.rule(): RepeatRule? =
     if (repeatEvery != null && repeatUnit != null && repeatMode != null) RepeatRule(repeatEvery, repeatUnit, repeatMode) else null
@@ -86,7 +94,7 @@ class Repository(
         val id = newId()
         val t = now()
         db.withTransaction {
-            notes.upsert(NoteEntity(id = id, title = title.trim(), autoTag = autoTag, createdAt = t, updatedAt = t))
+            notes.upsert(NoteEntity(id = id, title = title.trim(), autoTag = autoTag, sortKey = -t.toDouble(), createdAt = t, updatedAt = t))
             tags.distinct().forEachIndexed { i, tag ->
                 notes.upsertTag(NoteTagEntity(newId(), id, tag, i, t, t))
             }
@@ -145,6 +153,100 @@ class Repository(
         schedules.forNote(noteId).forEach { onScheduleChanged(it) }
     }
 
+    /**
+     * Swipe right. Every open time is marked done. If any of them repeats, the note stays
+     * (it just moved to its next date); otherwise the whole note is finished and leaves the list.
+     */
+    suspend fun finish(noteId: String): FinishOutcome? {
+        val n = notes.note(noteId) ?: return null
+        val before = schedules.forNote(noteId)
+        val open = before.filter { it.isActive() }
+        open.forEach { markDone(it.id) }
+        val repeats = open.any { it.rule() != null }
+        if (!repeats) notes.upsert(n.copy(finishedAt = now(), updatedAt = now()))
+        val nextAt = if (repeats) schedules.forNote(noteId).filter { it.isActive() }.minOfOrNull { it.whenAt } else null
+        return FinishOutcome(n, before, finishedNote = !repeats, nextAt = nextAt)
+    }
+
+    suspend fun undoFinish(o: FinishOutcome) {
+        db.withTransaction {
+            notes.note(o.before.id)?.let { notes.upsert(it.copy(finishedAt = o.before.finishedAt, updatedAt = now())) }
+        }
+        o.schedulesBefore.forEach { restoreSchedule(it) }
+    }
+
+    /** Back on the list. Times still ahead come back to life; past ones stay done. */
+    suspend fun reopen(noteId: String) {
+        val n = notes.note(noteId) ?: return
+        notes.upsert(n.copy(finishedAt = null, updatedAt = now()))
+        schedules.forNote(noteId).filter { it.completedAt != null && it.whenAt > now() }.forEach { restoreSchedule(it.copy(completedAt = null)) }
+    }
+
+    /** A fresh copy right above the original. Ticks stay, but purchases belong to the original only. */
+    suspend fun duplicate(noteId: String): String? {
+        val src = noteFull(noteId) ?: return null
+        val id = newId()
+        val t = now()
+        val keys = notes.allNotes().map { it.sortKey }
+        val above = keys.filter { it < src.note.sortKey }.maxOrNull()
+        val copies = mutableListOf<ScheduleEntity>()
+        db.withTransaction {
+            notes.upsert(
+                src.note.copy(
+                    id = id, sortKey = Ordering.between(above, src.note.sortKey), finishedAt = null,
+                    createdAt = t, updatedAt = t, deletedAt = null,
+                ),
+            )
+            src.tags.forEachIndexed { i, tag -> notes.upsertTag(NoteTagEntity(newId(), id, tag, i, t, t)) }
+            src.blocks.forEach { b -> blocks.upsert(b.copy(id = newId(), noteId = id, purchaseId = null, createdAt = t, updatedAt = t)) }
+            src.schedules.forEach { s ->
+                val c = s.copy(id = newId(), noteId = id, snoozedUntil = null, createdAt = t, updatedAt = t)
+                schedules.upsert(c); copies += c
+            }
+        }
+        copies.forEach { onScheduleChanged(it) }
+        return id
+    }
+
+    /** Drag to reorder. [toIndex] is the slot in the full list, as shown in the All tab. */
+    suspend fun move(noteId: String, toIndex: Int) {
+        val rest = notes.allNotes().filter { it.id != noteId }
+        moveAfter(noteId, rest.getOrNull(toIndex - 1)?.id)
+    }
+
+    /**
+     * Drop [noteId] right after [afterId] (null = top of the list). Tabs show a filtered
+     * list, so the drop is described by neighbours rather than by an index.
+     */
+    suspend fun moveAfter(noteId: String, afterId: String?) {
+        val list = notes.allNotes().filter { it.id != noteId }
+        val i = if (afterId == null) -1 else list.indexOfFirst { it.id == afterId }
+        val before = list.getOrNull(i)?.sortKey
+        val after = list.getOrNull(i + 1)?.sortKey
+        if (Ordering.tooClose(before, after)) { renumber(); return moveAfter(noteId, afterId) }
+        notes.setSortKey(noteId, Ordering.between(before, after), now())
+    }
+
+    /** Rare: after dozens of drags into the same gap, spread all keys out again. */
+    private suspend fun renumber() {
+        val t = now()
+        db.withTransaction { notes.allNotes().forEachIndexed { i, n -> notes.setSortKey(n.id, i.toDouble(), t) } }
+    }
+
+    /** From a tag tab it is a move (swap the tag). From All it just adds the tag. */
+    suspend fun moveToTag(noteId: String, from: Tag?, to: Tag) {
+        if (from == to) return
+        addTag(noteId, to)
+        if (from != null) removeTag(noteId, from)
+    }
+
+    suspend fun setPlace(noteId: String, label: String?, lat: Double?, lng: Double?) {
+        val n = notes.note(noteId) ?: return
+        val clean = label?.trim()?.take(MAX_TITLE)?.ifEmpty { null }
+        val pinned = lat != null && lng != null
+        notes.upsert(n.copy(place = clean ?: if (pinned) "Dropped pin" else null, placeLat = lat.takeIf { pinned }, placeLng = lng.takeIf { pinned }, updatedAt = now()))
+    }
+
     private suspend fun touch(noteId: String) {
         notes.note(noteId)?.let { notes.upsert(it.copy(updatedAt = now())) }
     }
@@ -167,7 +269,8 @@ class Repository(
     suspend fun addBlock(noteId: String, kind: BlockKind, text: String = "", filePath: String? = null, mimeType: String? = null): String {
         val t = now()
         val id = newId()
-        val itemId = if (kind == BlockKind.CHECK && text.isNotBlank() && hasTag(noteId, Tag.SHOPPING)) itemFor(text).id else null
+        // Link by the name without its amount, so "Tur dal 2kg" never becomes its own catalogue item.
+        val itemId = if (kind == BlockKind.CHECK && text.isNotBlank() && hasTag(noteId, Tag.SHOPPING)) itemFor(LineParser.parse(text).name).id else null
         blocks.upsert(
             BlockEntity(
                 id = id, noteId = noteId, kind = kind, position = blocks.nextPosition(noteId), text = text,
@@ -184,16 +287,40 @@ class Repository(
         var itemId = b.itemId
         // A shopping line is linked to its catalogue item by name. Renaming the line relinks it.
         if (b.kind == BlockKind.CHECK && hasTag(b.noteId, Tag.SHOPPING)) {
-            itemId = if (clean.isBlank()) null else itemFor(clean).id
+            itemId = if (clean.isBlank()) null else itemFor(LineParser.parse(clean).name).id
         }
         blocks.upsert(b.copy(text = clean, itemId = itemId, updatedAt = now()))
         touch(b.noteId)
         autoTag(b.noteId)
     }
 
-    suspend fun setQuantity(blockId: String, quantity: Int) {
+    suspend fun setQty(blockId: String, qty: Qty) {
         val b = blocks.block(blockId) ?: return
-        blocks.upsert(b.copy(quantity = quantity.coerceIn(1, 999), updatedAt = now()))
+        blocks.upsert(b.copy(amount = qty.amount, unit = qty.unit, quantity = if (qty.unit == QtyUnit.PCS) qty.amount.toInt().coerceAtMost(999) else 1, updatedAt = now()))
+    }
+
+    /** Pins a line to a store (null = let the cheapest known store decide). */
+    suspend fun setLineStore(blockId: String, storeId: String?) {
+        val b = blocks.block(blockId) ?: return
+        blocks.upsert(b.copy(storeId = storeId, updatedAt = now()))
+    }
+
+    suspend fun setCaption(blockId: String, caption: String) {
+        val b = blocks.block(blockId) ?: return
+        blocks.upsert(b.copy(caption = caption.trim().take(MAX_TITLE), updatedAt = now()))
+    }
+
+    /**
+     * When a shopping line is left (focus moves on), "Tur dal 2kg" becomes the item
+     * "Tur dal" with 2 kg on the counter. Only in #Shopping notes: in a task, "2km" is a distance.
+     */
+    suspend fun commitLine(blockId: String) {
+        val b = blocks.block(blockId) ?: return
+        if (b.kind != BlockKind.CHECK || !hasTag(b.noteId, Tag.SHOPPING)) return
+        val parsed = LineParser.parse(b.text)
+        val qty = parsed.qty ?: return
+        setBlockText(blockId, parsed.name)
+        setQty(blockId, qty)
     }
 
     suspend fun setLinePrice(blockId: String, pricePaise: Long?) {
@@ -207,7 +334,7 @@ class Repository(
      * Tick or un-tick. In a #Shopping note a tick records a purchase (date, store,
      * optional price) and un-ticking removes it again, so mistakes cost nothing (story 13).
      */
-    suspend fun toggleCheck(blockId: String) {
+    suspend fun toggleCheck(blockId: String, atStoreId: String? = null) {
         val b = blocks.block(blockId) ?: return
         val t = now()
         db.withTransaction {
@@ -215,11 +342,12 @@ class Repository(
                 var purchaseId: String? = null
                 if (b.itemId != null && hasTag(b.noteId, Tag.SHOPPING)) {
                     purchaseId = newId()
-                    val store = notes.note(b.noteId)?.shopStoreId
+                    // The store it was ticked under, else the one picked on the line, else v1's "shopping at".
+                    val store = atStoreId ?: b.storeId ?: notes.note(b.noteId)?.shopStoreId
                     shop.upsertPurchase(
                         PurchaseEntity(
                             id = purchaseId, itemId = b.itemId, storeId = store, pricePaise = b.pricePaise,
-                            quantity = b.quantity, boughtAt = t, noteId = b.noteId, createdAt = t, updatedAt = t,
+                            quantity = b.quantity, amount = b.amount, unit = b.unit, boughtAt = t, noteId = b.noteId, createdAt = t, updatedAt = t,
                         ),
                     )
                     store?.let { linkStore(b.itemId, it) }
@@ -248,24 +376,23 @@ class Repository(
 
     // ---------------------------------------------------------------- schedules
 
+    /** The alert type is the note's, not the tag's (Chaotic, v2): saving one time sets it for all of them. */
     suspend fun saveSchedule(
         noteId: String,
         tag: Tag?,
         whenAt: Long,
-        endAt: Long?,
-        place: String?,
         rule: RepeatRule?,
         alert: AlertLevel,
         offsetsMinutes: List<Int>,
     ) {
         val t = now()
-        val existing = schedules.forNote(noteId).firstOrNull { it.tag == tag }
+        val all = schedules.forNote(noteId)
+        val existing = all.firstOrNull { it.tag == tag }
         val s = (existing ?: ScheduleEntity(id = newId(), noteId = noteId, tag = tag, whenAt = whenAt, anchorAt = whenAt, createdAt = t, updatedAt = t))
             .copy(
                 whenAt = whenAt,
                 anchorAt = whenAt,
-                endAt = endAt?.takeIf { it > whenAt },
-                place = place?.trim()?.ifEmpty { null },
+                endAt = null,
                 repeatEvery = rule?.every, repeatUnit = rule?.unit, repeatMode = rule?.mode,
                 alertLevel = alert,
                 alertOffsets = offsetsMinutes.filter { it >= 0 }.distinct().sortedDescending().ifEmpty { listOf(0) }.joinToString(","),
@@ -274,6 +401,11 @@ class Repository(
         schedules.upsert(s)
         touch(noteId)
         onScheduleChanged(s)
+        all.filter { it.id != s.id && it.alertLevel != alert }.forEach { other ->
+            val o = other.copy(alertLevel = alert, updatedAt = t)
+            schedules.upsert(o)
+            onScheduleChanged(o)
+        }
     }
 
     suspend fun deleteSchedule(s: ScheduleEntity) {
@@ -347,6 +479,12 @@ class Repository(
         ps.filter { it.pricePaise != null }.groupBy { it.itemId }.mapValues { (_, v) -> v.maxBy { it.boughtAt }.pricePaise!! }
     }
 
+    /** Estimate per open line (typed price, else history scaled to the amount), for notifications. */
+    suspend fun lineEstimates(note: NoteFull): Map<String, Long> {
+        val plan = ShoppingPlan.plan(note.checks, shop.observePurchases().first(), shop.observeItemStores().first(), zone())
+        return plan.byBlock.mapNotNull { (id, l) -> l.estimatePaise?.let { id to it } }.toMap()
+    }
+
     suspend fun itemFor(name: String): ItemEntity {
         val clean = name.trim()
         shop.itemByName(clean)?.let { return it }
@@ -381,9 +519,14 @@ class Repository(
     }
 
     /** "Add today's price" on the item screen: a purchase with a price, no note needed. */
-    suspend fun addPrice(itemId: String, storeId: String?, pricePaise: Long) {
+    suspend fun addPrice(itemId: String, storeId: String?, pricePaise: Long, qty: Qty = Qty.ONE) {
         val t = now()
-        shop.upsertPurchase(PurchaseEntity(id = newId(), itemId = itemId, storeId = storeId, pricePaise = pricePaise, boughtAt = t, createdAt = t, updatedAt = t))
+        shop.upsertPurchase(
+            PurchaseEntity(
+                id = newId(), itemId = itemId, storeId = storeId, pricePaise = pricePaise, amount = qty.amount, unit = qty.unit,
+                boughtAt = t, createdAt = t, updatedAt = t,
+            ),
+        )
         storeId?.let { linkStore(itemId, it) }
     }
 
@@ -400,7 +543,15 @@ class Repository(
             for (id in itemIds.distinct()) {
                 if (id in onList) continue
                 val item = shop.item(id) ?: continue
-                blocks.upsert(BlockEntity(newId(), noteId, BlockKind.CHECK, pos++, text = item.name, itemId = id, createdAt = t, updatedAt = t))
+                // Comes back with the amount you bought last time (500 g of dal, not "1").
+                val last = shop.purchasesFor(id).firstOrNull()
+                blocks.upsert(
+                    BlockEntity(
+                        newId(), noteId, BlockKind.CHECK, pos++, text = item.name, itemId = id,
+                        amount = last?.amount ?: 1, unit = last?.unit ?: QtyUnit.PCS, quantity = last?.quantity ?: 1,
+                        createdAt = t, updatedAt = t,
+                    ),
+                )
             }
         }
         touch(noteId)
@@ -410,8 +561,5 @@ class Repository(
         const val MAX_TITLE = 200
         const val MAX_BLOCK = 10_000
 
-        fun estimateLines(note: NoteFull, lastPrices: Map<String, Long>) = note.checks.map {
-            PriceMath.Line(it.quantity, it.pricePaise ?: it.itemId?.let(lastPrices::get), it.checked)
-        }
     }
 }
