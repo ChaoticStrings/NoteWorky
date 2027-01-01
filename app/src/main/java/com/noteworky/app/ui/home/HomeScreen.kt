@@ -67,6 +67,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxDefaults
+import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -397,7 +399,12 @@ private fun SwipeCard(
     onStart: () -> Unit, onEnd: () -> Unit, dragHandle: Modifier?,
 ) {
     val scope = rememberCoroutineScope()
-    val swipe = rememberSwipeToDismissBoxState()
+    // Plain remember, not rememberSwipeToDismissBoxState (which is saveable). Found on a phone:
+    // the list kept the row's saved "dismissed" state by note id, so when Undo brought the note
+    // back the row restored as dismissed, fired onDismiss again and deleted it a second time.
+    // Pitfall: reset() after the callback can't fix that, as its scope dies with the row.
+    val threshold = SwipeToDismissBoxDefaults.positionalThreshold
+    val swipe = remember(n.noteId) { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, threshold) }
     // The hint: when a note is first selected it slides a little each way, showing what a swipe does.
     val nudge = remember { Animatable(0f) }
     val px = with(LocalDensity.current) { 36.dp.toPx() }

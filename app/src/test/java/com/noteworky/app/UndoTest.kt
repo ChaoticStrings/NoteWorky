@@ -40,6 +40,11 @@ class UndoTest {
         waitFor("Deleted"); waitFor("Pay rent", present = false)
         compose.onNodeWithText("Undo").performClick()
         waitFor("Pay rent")
+        // Found on a phone: the row came back with its saved "dismissed" swipe state and
+        // deleted the note again a moment later.
+        compose.mainClock.advanceTimeBy(3_000); compose.waitForIdle()
+        val n = runBlocking { app.database.notes().allNotes().single { it.title == "Pay rent" } }
+        org.junit.Assert.assertNull(n.deletedAt)
     }
 
     @Test fun undoFinish() {
@@ -50,5 +55,7 @@ class UndoTest {
         compose.waitUntil(5_000) { finishedAt() != null }
         compose.onNodeWithText("Undo").performClick()
         compose.waitUntil(5_000) { finishedAt() == null }
+        compose.mainClock.advanceTimeBy(3_000); compose.waitForIdle()
+        org.junit.Assert.assertNull(finishedAt())
     }
 }
