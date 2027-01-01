@@ -34,6 +34,7 @@ object Routes {
     const val HOME = "home"
     const val BUY_AGAIN = "buyagain"
     const val STORES = "stores"
+    const val SETTINGS = "settings"
     fun note(id: String) = "note/$id"
     fun item(id: String) = "item/$id"
     fun buyAgainFor(noteId: String) = "buyagain?note=$noteId"
@@ -62,7 +63,7 @@ fun AppNav(openNote: String?, onOpened: () -> Unit) {
     ) { pad ->
         NavHost(nav, startDestination = Routes.HOME, modifier = Modifier.padding(bottom = if (tab >= 0) pad.calculateBottomPadding() else 0.dp)) {
             composable(Routes.HOME) {
-                HomeScreen(onOpenNote = { nav.navigate(Routes.note(it)) })
+                HomeScreen(onOpenNote = { nav.navigate(Routes.note(it)) }, onSettings = { nav.navigate(Routes.SETTINGS) })
             }
             composable(
                 "note/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType }),
@@ -72,6 +73,7 @@ fun AppNav(openNote: String?, onOpened: () -> Unit) {
                     onBack = { nav.popBackStack() },
                     onOpenItem = { nav.navigate(Routes.item(it)) },
                     onBuyAgain = { nav.navigate(Routes.buyAgainFor(it)) },
+                    onOpenNote = { nav.navigate(Routes.note(it)) { popUpTo(Routes.HOME) } },
                 )
             }
             composable(
@@ -87,6 +89,7 @@ fun AppNav(openNote: String?, onOpened: () -> Unit) {
             composable("item/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { e ->
                 ItemScreen(itemId = e.arguments!!.getString("id")!!, onBack = { nav.popBackStack() })
             }
+            composable(Routes.SETTINGS) { com.noteworky.app.ui.settings.SettingsScreen(onBack = { nav.popBackStack() }) }
             composable(Routes.STORES) {
                 StoresScreen(onOpenItem = { nav.navigate(Routes.item(it)) }, onOpenNote = { nav.navigate(Routes.note(it)) })
             }

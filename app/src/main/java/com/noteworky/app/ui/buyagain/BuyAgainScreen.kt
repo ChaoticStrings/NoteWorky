@@ -66,7 +66,8 @@ data class BuyAgainUi(
     val target: NoteFull? = null,
     val lists: List<NoteFull> = emptyList(),
     val result: BuyAgainRanker.Result = BuyAgainRanker.Result(emptyList(), emptyList()),
-    val prices: Map<String, Long> = emptyMap(),
+    /** Last price with its amount, e.g. "₹120 · 500 g". */
+    val prices: Map<String, String> = emptyMap(),
     val stores: Map<String, String> = emptyMap(),
     val selected: Set<String> = emptySet(),
     val query: String = "",
@@ -96,7 +97,11 @@ class BuyAgainViewModel(private val repo: Repository, initialTarget: String?) : 
             BuyAgainRanker.History(item.id, item.name, ps.map { java.time.Instant.ofEpochMilli(it.boughtAt).atZone(zone).toLocalDate() })
         }
         val result = BuyAgainRanker.rank(histories, LocalDate.now(zone), exclude = onList, query = q)
-        val prices = byItem.mapValues { (_, v) -> v.firstOrNull { it.pricePaise != null }?.pricePaise }.filterValues { it != null }.mapValues { it.value!! }
+        val prices = byItem.mapNotNull { (id, v) ->
+            v.firstOrNull { it.pricePaise != null }?.let { p ->
+                id to (Money.format(p.pricePaise!!) + if (p.unit != com.noteworky.core.QtyUnit.PCS || p.amount > 1) " · " + p.qty.label() else "")
+            }
+        }.toMap()
         val storeNames = b.stores.associate { it.id to it.name }
         val lastStore = byItem.mapValues { (_, v) -> v.firstNotNullOfOrNull { it.storeId?.let(storeNames::get) } }.filterValues { it != null }.mapValues { it.value!! }
         if (sel == null && histories.isNotEmpty()) selected.value = result.due.map { it.id }.toSet()
@@ -169,7 +174,7 @@ fun BuyAgainScreen(targetNoteId: String?, onDone: (String) -> Unit, onBack: (() 
             onClick = { vm.add(onDone) },
             enabled = n > 0,
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(16.dp).height(56.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = NW.Teal),
+            colors = ButtonDefaults.buttonColors(containerColor = NW.Teal, contentColor = NW.OnTeal),
         ) { Text(if (n == 0) "Tick items to add" else if (n == 1) "Add 1 item to list" else "Add $n items to list") }
     }
 }
@@ -187,7 +192,7 @@ private fun PastItemRow(r: BuyAgainRanker.Ranked, meta: String, ui: BuyAgainUi, 
                 Text(r.name, style = MaterialTheme.typography.bodyLarge)
                 Text(meta, style = MaterialTheme.typography.bodySmall, color = NW.InkSoft)
             }
-            ui.prices[r.id]?.let { Text(Money.format(it), style = MaterialTheme.typography.labelLarge) }
+            ui.prices[r.id]?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = NW.Ink) }
         }
     }
 }

@@ -62,7 +62,9 @@ import com.noteworky.app.ui.components.Pill
 import com.noteworky.app.ui.note.TextPrompt
 import com.noteworky.app.ui.theme.NW
 import com.noteworky.core.Money
-import com.noteworky.core.PriceMath
+import com.noteworky.core.PriceBook
+import com.noteworky.core.Qty
+import com.noteworky.core.QtyUnit
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
@@ -83,11 +85,16 @@ class ItemViewModel(private val repo: Repository, val itemId: String) : ViewMode
     fun update(f: (ItemEntity) -> ItemEntity) = viewModelScope.launch { ui.value.item?.let { repo.updateItem(f(it)) } }
     fun link(storeName: String) = viewModelScope.launch { repo.linkStore(itemId, repo.storeFor(storeName).id) }
     fun unlink(storeId: String) = viewModelScope.launch { repo.unlinkStore(itemId, storeId) }
-    fun addPrice(storeId: String?, paise: Long) = viewModelScope.launch { repo.addPrice(itemId, storeId, paise) }
+    fun addPrice(storeId: String?, paise: Long, qty: Qty) = viewModelScope.launch { repo.addPrice(itemId, storeId, paise, qty) }
     fun deletePurchase(p: PurchaseEntity) = viewModelScope.launch { repo.deletePurchase(p) }
 }
 
-/** One item, many stores (story 8), with what you paid where, to bargain with (stories 4, 9). */
+/**
+ * One item, many stores (story 8), with what you paid where (stories 4, 9).
+ * v2: every price is "this much for this amount", so 500 g at one shop and 1 kg at another
+ * compare fairly, per kilo. The top card answers "where is it cheapest right now".
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ItemScreen(itemId: String, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -95,11 +102,12 @@ fun ItemScreen(itemId: String, onBack: () -> Unit) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val item = ui.item ?: return
     val names = ui.stores.associate { it.id to it.name }
-    val history = ui.purchases.map { PriceMath.Paid(Fmt.local(it.boughtAt), it.storeId?.let(names::get), it.pricePaise) }
-    val summary = PriceMath.summary(history)
-    val lowest = PriceMath.lowestByStore(history)
+    val zone = java.time.ZoneId.systemDefault()
+    val lastQty = ui.purchases.firstOrNull()?.qty ?: Qty.ONE
+    val quotes = PriceBook.quotes(com.noteworky.app.data.ShoppingPlan.history(ui.purchases, zone), lastQty)
     var addStore by remember { mutableStateOf(false) }
     var priceText by remember { mutableStateOf("") }
+    var qtyText by remember(lastQty) { mutableStateOf(if (lastQty.unit == QtyUnit.PCS) lastQty.amount.toString() else lastQty.label()) }
     var priceStore by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
@@ -107,7 +115,7 @@ fun ItemScreen(itemId: String, onBack: () -> Unit) {
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } }
+        item { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = NW.Ink) } }
         item {
             var name by remember(item.id) { mutableStateOf(item.name) }
             var detail by remember(item.id) { mutableStateOf(item.detail) }
@@ -118,74 +126,75 @@ fun ItemScreen(itemId: String, onBack: () -> Unit) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill("This brand only", item.brandRule == BrandRule.THIS_BRAND, { vm.update { it.copy(brandRule = BrandRule.THIS_BRAND) } }, Modifier.weight(1f))
-                Pill("Any brand, same thing", item.brandRule == BrandRule.ANY_BRAND, { vm.update { it.copy(brandRule = BrandRule.ANY_BRAND) } }, Modifier.weight(1f))
-            }
-            Text(
-                if (item.brandRule == BrandRule.THIS_BRAND) "Only this exact product will do." else "Any brand with the same contents is fine.",
-                style = MaterialTheme.typography.bodySmall, color = NW.InkSoft, modifier = Modifier.padding(top = 4.dp),
-            )
-        }
-        summary?.let { s ->
-            item {
-                NWCard {
-                    Caption("Ask for")
-                    Text(Money.format(s.askForPaise) + " or less", style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        "That is what ${s.askForStore ?: "you paid"} charged ${Fmt.dayInline(Fmt.toMillis(s.askForAt))}. Last time: ${Money.format(s.lastPaise)}" + (s.lastStore?.let { " at $it" } ?: "") + ".",
-                        style = MaterialTheme.typography.bodySmall, color = NW.InkSoft,
-                    )
-                }
+                Pill("Any brand", item.brandRule == BrandRule.ANY_BRAND, { vm.update { it.copy(brandRule = BrandRule.ANY_BRAND) } }, Modifier.weight(1f))
             }
         }
-        item { Caption("Where I buy it", Modifier.padding(top = 8.dp)) }
-        items(ui.links, key = { it.id }) { l ->
-            val storeName = names[l.storeId] ?: return@items
-            val last = ui.purchases.firstOrNull { it.storeId == l.storeId && it.pricePaise != null }
+        if (quotes.isNotEmpty()) item {
             NWCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(storeName, style = MaterialTheme.typography.titleSmall)
-                        Text(last?.let { "Paid ${Fmt.dayInline(it.boughtAt)}" } ?: "No price yet", style = MaterialTheme.typography.bodySmall, color = NW.InkSoft)
+                Caption("${lastQty.label().removePrefix("× ")} costs")
+                quotes.forEachIndexed { i, q ->
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(q.store?.let(names::get) ?: "Store not noted", style = MaterialTheme.typography.titleSmall, color = NW.Ink)
+                            Text(
+                                PriceBook.unitLabel(q.basedOn.totalPaise!!, q.basedOn.qty) + " · " + Fmt.day(Fmt.toMillis(q.basedOn.at)),
+                                style = MaterialTheme.typography.bodySmall, color = NW.InkSoft,
+                            )
+                        }
+                        if (i == 0 && quotes.size > 1) Text("Cheapest  ", style = MaterialTheme.typography.labelSmall, color = NW.TealInk)
+                        Text(Money.format(q.estimatePaise), style = if (i == 0) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium, color = NW.Ink)
                     }
-                    last?.pricePaise?.let { Text(Money.format(it), style = MaterialTheme.typography.titleMedium) }
-                    if (lowest.isNotEmpty() && lowest[storeName] == lowest.values.min()) {
-                        Text(" Lowest", style = MaterialTheme.typography.labelSmall, color = NW.TealInk)
-                    }
-                    IconButton(onClick = { vm.unlink(l.storeId) }) { Icon(Icons.Outlined.Close, "Remove $storeName", tint = NW.InkSoft) }
                 }
             }
         }
-        item { Pill("+ Add a store", false, { addStore = true }) }
-
-        if (history.any { it.pricePaise != null }) item {
-            Caption("What I paid · last ${minOf(6, ui.purchases.count { it.pricePaise != null })} buys", Modifier.padding(top = 8.dp))
-            PriceBars(ui.purchases.filter { it.pricePaise != null }.take(6).reversed())
+        item {
+            Caption("Stores", Modifier.padding(top = 4.dp))
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                ui.links.forEach { l ->
+                    val n = names[l.storeId] ?: return@forEach
+                    Pill("$n  ✕", false, { vm.unlink(l.storeId) })
+                }
+                Pill("+ Store", false, { addStore = true })
+            }
         }
         item {
             NWCard {
-                Caption("Add today's price (optional)")
-                OutlinedTextField(
-                    priceText, { priceText = it }, Modifier.fillMaxWidth().padding(top = 6.dp),
-                    placeholder = { Text("₹") }, singleLine = true,
-                    isError = priceText.isNotBlank() && Money.parse(priceText) == null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                )
+                Caption("Add a price")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    OutlinedTextField(
+                        qtyText, { qtyText = it }, Modifier.weight(1f), label = { Text("Amount") }, singleLine = true,
+                        isError = Qty.parse(qtyText) == null,
+                    )
+                    OutlinedTextField(
+                        priceText, { priceText = it }, Modifier.weight(1f), label = { Text("₹ paid") }, singleLine = true,
+                        isError = priceText.isNotBlank() && Money.parse(priceText) == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    )
+                }
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ui.stores.forEach { s -> Pill(s.name, priceStore == s.id, { priceStore = if (priceStore == s.id) null else s.id }) }
                 }
+                val q = Qty.parse(qtyText)
+                val p = Money.parse(priceText)
                 Button(
-                    onClick = { Money.parse(priceText)?.let { vm.addPrice(priceStore, it); priceText = "" } },
-                    enabled = Money.parse(priceText) != null,
-                    colors = ButtonDefaults.buttonColors(containerColor = NW.Teal),
-                ) { Text("Save price") }
+                    onClick = { if (q != null && p != null) { vm.addPrice(priceStore, p, q); priceText = "" } },
+                    enabled = q != null && p != null,
+                    colors = ButtonDefaults.buttonColors(containerColor = NW.Teal, contentColor = NW.OnTeal),
+                ) { Text(if (q != null && p != null) "Save · " + PriceBook.unitLabel(p, q) else "Save price") }
             }
+        }
+        if (ui.purchases.any { it.pricePaise != null }) item {
+            Caption("Per ${if (lastQty.unit == QtyUnit.PCS) "piece" else if (lastQty.unit == QtyUnit.G) "kilo" else "litre"} · last ${minOf(6, ui.purchases.count { it.pricePaise != null && it.unit == lastQty.unit })} buys", Modifier.padding(top = 8.dp))
+            PriceBars(ui.purchases.filter { it.pricePaise != null && it.unit == lastQty.unit }.take(6).reversed())
         }
         if (ui.purchases.isNotEmpty()) item { Caption("History", Modifier.padding(top = 8.dp)) }
         items(ui.purchases, key = { it.id }) { p ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(Fmt.day(p.boughtAt), Modifier.width(96.dp), style = MaterialTheme.typography.bodyMedium)
-                Text(p.storeId?.let(names::get) ?: "", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = NW.InkSoft)
-                Text(p.pricePaise?.let(Money::format) ?: "no price", style = MaterialTheme.typography.bodyMedium)
+                Column(Modifier.weight(1f)) {
+                    Text(Fmt.day(p.boughtAt) + (p.storeId?.let(names::get)?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodyMedium, color = NW.Ink)
+                    Text(p.qty.label().removePrefix("× ").let { if (p.unit == QtyUnit.PCS) "$it pc" else it }, style = MaterialTheme.typography.bodySmall, color = NW.InkSoft)
+                }
+                Text(p.pricePaise?.let(Money::format) ?: "no price", style = MaterialTheme.typography.bodyMedium, color = NW.Ink)
                 IconButton(onClick = { vm.deletePurchase(p) }) { Icon(Icons.Outlined.Close, "Delete this entry", tint = NW.InkSoft) }
             }
         }
@@ -196,17 +205,22 @@ fun ItemScreen(itemId: String, onBack: () -> Unit) {
 @Composable
 private fun PriceBars(ps: List<PurchaseEntity>) {
     if (ps.isEmpty()) return
-    val max = ps.maxOf { it.pricePaise!! }.coerceAtLeast(1)
-    val min = ps.minOf { it.pricePaise!! }
-    val desc = ps.joinToString { "${Fmt.day(it.boughtAt)} ${Money.format(it.pricePaise!!)}" }
+    // Compare per unit, so a 2 kg bag and a 500 g pack sit on the same scale.
+    val unit = ps.first().qty.let { if (it.unit == QtyUnit.PCS) Qty.ONE else Qty(1000, it.unit) }
+    val per = ps.map { PriceBook.scale(it.pricePaise!!, it.qty, unit) ?: 0L }
+    val max = per.max().coerceAtLeast(1)
+    val min = per.min()
+    val desc = ps.indices.joinToString { "${Fmt.day(ps[it].boughtAt)} ${Money.format(per[it])}" }
+    val teal = NW.Teal
+    val line = NW.Line
     Column {
         Canvas(Modifier.fillMaxWidth().height(96.dp).padding(top = 8.dp).semantics { contentDescription = "Prices paid: $desc" }) {
             val gap = 12.dp.toPx()
             val w = (size.width - gap * (ps.size - 1)) / ps.size
-            ps.forEachIndexed { i, p ->
-                val h = size.height * (p.pricePaise!!.toFloat() / max)
+            per.forEachIndexed { i, v ->
+                val h = size.height * (v.toFloat() / max)
                 drawRoundRect(
-                    color = if (p.pricePaise == min) NW.Teal else NW.Line,
+                    color = if (v == min) teal else line,
                     topLeft = Offset(i * (w + gap), size.height - h),
                     size = Size(w, h),
                     cornerRadius = CornerRadius(6.dp.toPx()),
@@ -214,7 +228,7 @@ private fun PriceBars(ps: List<PurchaseEntity>) {
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ps.forEach { p -> Text(Money.format(p.pricePaise!!), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = NW.InkSoft) }
+            per.forEach { v -> Text(Money.format(v), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = NW.InkSoft) }
         }
     }
 }

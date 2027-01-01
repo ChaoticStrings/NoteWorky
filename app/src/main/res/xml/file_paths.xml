@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <files-path name="attachments" path="attachments/" />
+    <!-- Note images made for the share sheet. Cleared each time something is shared. -->
+    <cache-path name="shared" path="shared/" />
 </paths>

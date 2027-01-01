@@ -56,18 +56,39 @@ object Notifications {
     fun canPost(context: Context) = Build.VERSION.SDK_INT < 33 ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    fun show(context: Context, note: NoteFull, s: ScheduleEntity, lastPrices: Map<String, Long>) {
+    /** Appointments stop persisting an hour after they start; everything else waits for Done. */
+    const val PERSIST_AFTER_START_MS = 60 * 60 * 1000L
+
+    fun persistUntil(s: ScheduleEntity): Long? = if (s.tag == com.noteworky.core.Tag.APPOINTMENT) s.whenAt + PERSIST_AFTER_START_MS else null
+
+    /**
+     * After a reboot or app update Android has dropped every notification. Persistent ones
+     * whose first alert has already passed are put back, silently.
+     */
+    suspend fun restorePersistent(context: Context, repo: com.noteworky.app.data.Repository, all: List<ScheduleEntity>) {
+        val now = System.currentTimeMillis()
+        all.filter { it.deletedAt == null && it.completedAt == null && it.alertLevel == AlertLevel.PERSISTS }.forEach { s ->
+            val firstAlert = s.whenAt - (s.alertOffsets.split(',').mapNotNull { it.trim().toIntOrNull() }.maxOrNull() ?: 0) * 60_000L
+            val until = persistUntil(s)
+            if (firstAlert <= now && (until == null || until > now)) {
+                val note = repo.noteFull(s.noteId) ?: return@forEach
+                if (!note.finished) show(context, note, s, repo.lineEstimates(note), silent = true)
+            }
+        }
+    }
+
+    fun show(context: Context, note: NoteFull, s: ScheduleEntity, lastPrices: Map<String, Long>, silent: Boolean = false) {
         if (!canPost(context)) return
         val nid = idFor(s.id)
         val title = note.note.title.ifBlank { "Reminder" }
         val open = note.checks.filter { !it.checked }
         val lines = open.map { b ->
-            val p = (b.pricePaise ?: b.itemId?.let(lastPrices::get))?.let { "  " + Money.format(it) } ?: ""
+            val p = lastPrices[b.id]?.let { "  " + Money.format(it) } ?: ""
             b.text + p
         }
         val body = note.blocks.firstOrNull { it.kind == BlockKind.TEXT && it.text.isNotBlank() }?.text
-        val whenText = DateTimeFormatter.ofPattern("EEE d MMM, HH:mm")
-            .format(Instant.ofEpochMilli(s.whenAt).atZone(ZoneId.systemDefault()))
+        val whenText = DateTimeFormatter.ofPattern("EEE d MMM")
+            .format(Instant.ofEpochMilli(s.whenAt).atZone(ZoneId.systemDefault())) + ", " + com.noteworky.app.ui.Fmt.time(s.whenAt)
         val summary = when {
             lines.isNotEmpty() -> "${lines.size} to go: " + open.take(3).joinToString(", ") { it.text }
             body != null -> body
@@ -85,9 +106,12 @@ object Notifications {
             )
             .setCategory(if (full) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            // Story 11: stays until Done or Snooze. (Android 14+ still lets people swipe it.)
-            .setOngoing(true)
-            .setAutoCancel(false)
+            // v2: Notify can be swiped away; Persists stays until Done (or the appointment is over).
+            // Android 14+ lets people swipe even ongoing notifications on an unlocked phone.
+            .setOngoing(s.alertLevel == AlertLevel.PERSISTS || full)
+            .setAutoCancel(s.alertLevel == AlertLevel.NOTIFY)
+            .setOnlyAlertOnce(silent)
+            .setSilent(silent)
             .setContentIntent(openNote(context, note.note.id))
             .addAction(0, "Done", op(context, s, ReminderContract.OP_DONE))
             .addAction(0, "Snooze 10 min", op(context, s, ReminderContract.OP_SNOOZE))
@@ -105,7 +129,7 @@ object Notifications {
                 putExtra(ReminderContract.EXTRA_ITEM_NAMES, open.map { it.text }.toTypedArray())
                 putExtra(
                     ReminderContract.EXTRA_ITEM_PRICES,
-                    open.map { o -> (o.pricePaise ?: o.itemId?.let(lastPrices::get))?.let(Money::format) ?: "" }.toTypedArray(),
+                    open.map { o -> lastPrices[o.id]?.let(Money::format) ?: "" }.toTypedArray(),
                 )
             }
             val pi = PendingIntent.getActivity(
@@ -117,6 +141,11 @@ object Notifications {
             b.setTimeoutAfter(10 * 60 * 1000L)
         }
 
+        persistUntil(s)?.takeIf { s.alertLevel == AlertLevel.PERSISTS }?.let { until ->
+            val left = until - System.currentTimeMillis()
+            if (left <= 0) return
+            b.setTimeoutAfter(left)
+        }
         val n = b.build()
         if (full) n.flags = n.flags or Notification.FLAG_INSISTENT
         try {

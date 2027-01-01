@@ -7,7 +7,6 @@ import com.noteworky.app.app
 import com.noteworky.core.ReminderContract
 import com.noteworky.core.ReminderPlanner
 import com.noteworky.core.Snooze
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -28,7 +27,8 @@ class AlarmReceiver : BroadcastReceiver() {
             val s = app.repository.schedule(id) ?: return@work
             if (s.deletedAt != null || s.completedAt != null) return@work
             val note = app.repository.noteFull(s.noteId) ?: return@work
-            Notifications.show(context, note, s, app.repository.observeLastPrices().first())
+            if (note.finished) return@work
+            Notifications.show(context, note, s, app.repository.lineEstimates(note))
             // A fired snooze is used up; then line up the next alert, if any.
             val next = if (s.snoozedUntil != null) s.copy(snoozedUntil = null).also { app.repository.restoreSchedule(it) } else s
             app.scheduler.sync(next)
@@ -72,7 +72,9 @@ class RescheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         work(context) {
             val app = context.app
-            app.scheduler.rescheduleAll(app.repository.allSchedules())
+            val all = app.repository.allSchedules()
+            app.scheduler.rescheduleAll(all)
+            Notifications.restorePersistent(context, app.repository, all)
         }
     }
 }

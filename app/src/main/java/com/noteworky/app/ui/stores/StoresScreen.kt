@@ -122,7 +122,7 @@ fun StoresScreen(onOpenItem: (String) -> Unit, onOpenNote: (String) -> Unit) {
         }
         ExtendedFloatingActionButton(
             onClick = { adding = true }, modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
-            containerColor = NW.Teal, contentColor = Color.White,
+            containerColor = NW.Teal, contentColor = NW.OnTeal,
             icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("Add store") },
         )
     }

@@ -83,7 +83,7 @@ class RepositoryTest {
     @Test fun `done on a monthly from-done note moves the date and clears ticks`() = runTest {
         val id = repo.createNote(listOf(Tag.SHOPPING), false, "Monthly medicines")
         val due = millis(LocalDateTime.of(2027, 1, 5, 8, 0))
-        repo.saveSchedule(id, Tag.SHOPPING, due, null, null, RepeatRule(1, RepeatUnit.MONTH, RepeatMode.FROM_DONE), AlertLevel.NOTIFY, listOf(0))
+        repo.saveSchedule(id, Tag.SHOPPING, due, RepeatRule(1, RepeatUnit.MONTH, RepeatMode.FROM_DONE), AlertLevel.NOTIFY, listOf(0))
         val line = repo.addBlock(id, BlockKind.CHECK, "Telma 40")
         repo.toggleCheck(line)
         clock = millis(LocalDateTime.of(2027, 1, 7, 18, 0))
@@ -102,7 +102,7 @@ class RepositoryTest {
 
     @Test fun `done on a one-off completes it and the alarm is told`() = runTest {
         val id = repo.createNote(listOf(Tag.TASK), false, "Renew licence")
-        repo.saveSchedule(id, Tag.TASK, clock + 3_600_000, null, null, null, AlertLevel.NOTIFY, listOf(0))
+        repo.saveSchedule(id, Tag.TASK, clock + 3_600_000, null, AlertLevel.NOTIFY, listOf(0))
         val s = repo.noteFull(id)!!.schedule(Tag.TASK)!!
         changed.clear()
         repo.markDone(s.id)
@@ -113,8 +113,8 @@ class RepositoryTest {
     @Test fun `removing a tag keeps the note's content and drops only that tag's time`() = runTest {
         val id = repo.createNote(listOf(Tag.SHOPPING, Tag.APPOINTMENT), false, "Movie night")
         repo.addBlock(id, BlockKind.TEXT, "Parking on B2")
-        repo.saveSchedule(id, Tag.APPOINTMENT, clock + 86_400_000, null, "Phoenix Mall", null, AlertLevel.NOTIFY, listOf(60))
-        repo.saveSchedule(id, Tag.SHOPPING, clock + 3_600_000, null, null, null, AlertLevel.NOTIFY, listOf(0))
+        repo.saveSchedule(id, Tag.APPOINTMENT, clock + 86_400_000, null, AlertLevel.NOTIFY, listOf(60))
+        repo.saveSchedule(id, Tag.SHOPPING, clock + 3_600_000, null, AlertLevel.NOTIFY, listOf(0))
         repo.removeTag(id, Tag.APPOINTMENT)
         val n = repo.noteFull(id)!!
         assertEquals(listOf(Tag.SHOPPING), n.tags)
@@ -169,5 +169,144 @@ class RepositoryTest {
         val p = db.shop().observePurchases().first().single()
         assertEquals(store.id, p.storeId)
         assertEquals(1, db.shop().observeItemStores().first().size)
+    }
+
+    // ------------------------------------------------------------------ v2
+
+    private suspend fun timed(tags: List<Tag>, title: String, rule: RepeatRule? = null): Pair<String, Tag?> {
+        val id = repo.createNote(tags, false, title)
+        val tag = tags.firstOrNull()
+        repo.saveSchedule(id, tag, millis(LocalDateTime.of(2027, 1, 6, 9, 0)), rule, AlertLevel.NOTIFY, listOf(0))
+        return id to tag
+    }
+
+    @Test fun `new notes go on top, and moving writes only the moved note`() = runTest {
+        val a = repo.createNote(emptyList(), false, "A"); clock += 1000
+        val b = repo.createNote(emptyList(), false, "B"); clock += 1000
+        val c = repo.createNote(emptyList(), false, "C")
+        assertEquals(listOf("C", "B", "A"), repo.observeAllNotes().first().map { it.note.title })
+        repo.move(c, toIndex = 2) // C to the bottom
+        assertEquals(listOf("B", "A", "C"), repo.observeAllNotes().first().map { it.note.title })
+        repo.move(a, toIndex = 0)
+        assertEquals(listOf("A", "B", "C"), repo.observeAllNotes().first().map { it.note.title })
+        assertEquals(setOf(a, b, c), repo.observeAllNotes().first().map { it.note.id }.toSet())
+    }
+
+    @Test fun `editing a note no longer makes it jump to the top`() = runTest {
+        val a = repo.createNote(emptyList(), false, "A"); clock += 1000
+        repo.createNote(emptyList(), false, "B"); clock += 1000
+        repo.setTitle(a, "A edited")
+        assertEquals(listOf("B", "A edited"), repo.observeAllNotes().first().map { it.note.title })
+    }
+
+    @Test fun `finishing a one-off note completes its time and takes it off the list`() = runTest {
+        val (id, _) = timed(listOf(Tag.TASK), "Pay rent")
+        val out = repo.finish(id)!!
+        val n = repo.noteFull(id)!!
+        assertNotNull(n.note.finishedAt)
+        assertTrue(out.finishedNote)
+        assertNotNull(n.schedules.single().completedAt)
+        repo.undoFinish(out)
+        val back = repo.noteFull(id)!!
+        assertNull(back.note.finishedAt)
+        assertNull(back.schedules.single().completedAt)
+    }
+
+    @Test fun `finishing a repeating note moves it to the next date and keeps it on the list`() = runTest {
+        val (id, _) = timed(listOf(Tag.SHOPPING), "Medicines", RepeatRule(1, RepeatUnit.MONTH, RepeatMode.FIXED))
+        val out = repo.finish(id)!!
+        val n = repo.noteFull(id)!!
+        assertNull(n.note.finishedAt)
+        assertTrue(!out.finishedNote)
+        assertEquals(millis(LocalDateTime.of(2027, 2, 6, 9, 0)), n.schedules.single().whenAt)
+    }
+
+    @Test fun `a plain note without a time can be finished and reopened`() = runTest {
+        val id = repo.createNote(emptyList(), false, "Idea")
+        repo.finish(id)
+        assertNotNull(repo.noteFull(id)!!.note.finishedAt)
+        repo.reopen(id)
+        assertNull(repo.noteFull(id)!!.note.finishedAt)
+    }
+
+    @Test fun `duplicate copies tags, lines and times, lands right above, and shares no purchase`() = runTest {
+        val (id, _) = timed(listOf(Tag.SHOPPING), "Groceries")
+        val line = repo.addBlock(id, BlockKind.CHECK, "Rice")
+        repo.toggleCheck(line)
+        clock += 1000
+        repo.createNote(emptyList(), false, "Newer")
+        val copy = repo.duplicate(id)!!
+        val c = repo.noteFull(copy)!!
+        assertEquals("Groceries", c.note.title)
+        assertEquals(listOf(Tag.SHOPPING), c.tags)
+        assertEquals("Rice", c.checks.single().text)
+        assertNull(c.checks.single().purchaseId)
+        assertEquals(1, c.schedules.size)
+        assertTrue(c.schedules.single().id != repo.noteFull(id)!!.schedules.single().id)
+        assertEquals(listOf("Newer", "Groceries", "Groceries"), repo.observeAllNotes().first().map { it.note.title })
+        assertEquals(copy, repo.observeAllNotes().first()[1].note.id)
+    }
+
+    @Test fun `an amount typed at the end of a line becomes the line's quantity`() = runTest {
+        val id = repo.createNote(listOf(Tag.SHOPPING), false, "Groceries")
+        val line = repo.addBlock(id, BlockKind.CHECK, "Tur dal 2kg")
+        repo.commitLine(line)
+        val b = db.blocks().block(line)!!
+        assertEquals("Tur dal", b.text)
+        assertEquals(com.noteworky.core.Qty(2000, com.noteworky.core.QtyUnit.G), b.qty)
+        assertEquals("Tur dal", db.shop().item(b.itemId!!)!!.name)
+        // Not in a task note: "Walk 2km" is not 2 kilos of walking.
+        val task = repo.createNote(listOf(Tag.TASK), false, "Steps")
+        val t = repo.addBlock(task, BlockKind.CHECK, "Buy 2kg rice")
+        repo.commitLine(t)
+        assertEquals("Buy 2kg rice", db.blocks().block(t)!!.text)
+    }
+
+    @Test fun `ticking records the amount, the line total and the store it was ticked under`() = runTest {
+        val id = repo.createNote(listOf(Tag.SHOPPING), false, "Groceries")
+        val dmart = repo.storeFor("DMart")
+        val line = repo.addBlock(id, BlockKind.CHECK, "Tur dal")
+        repo.setQty(line, com.noteworky.core.Qty(500, com.noteworky.core.QtyUnit.G))
+        repo.setLinePrice(line, 12000)
+        repo.toggleCheck(line, atStoreId = dmart.id)
+        val p = db.shop().observePurchases().first().single()
+        assertEquals(12000L, p.pricePaise)
+        assertEquals(500L, p.amount)
+        assertEquals(com.noteworky.core.QtyUnit.G, p.unit)
+        assertEquals(dmart.id, p.storeId)
+    }
+
+    @Test fun `the alert type is one per note, whichever tag's time you edit`() = runTest {
+        val id = repo.createNote(listOf(Tag.SHOPPING, Tag.APPOINTMENT), false, "Movie")
+        repo.saveSchedule(id, Tag.SHOPPING, millis(LocalDateTime.of(2027, 1, 6, 9, 0)), null, AlertLevel.NOTIFY, listOf(0))
+        repo.saveSchedule(id, Tag.APPOINTMENT, millis(LocalDateTime.of(2027, 1, 7, 18, 0)), null, AlertLevel.PERSISTS, listOf(60))
+        assertEquals(setOf(AlertLevel.PERSISTS), repo.noteFull(id)!!.schedules.map { it.alertLevel }.toSet())
+    }
+
+    @Test fun `place lives on the note with an optional pin`() = runTest {
+        val id = repo.createNote(listOf(Tag.APPOINTMENT), false, "Dentist")
+        repo.setPlace(id, "Smile Clinic", 18.5, 73.8)
+        val n = repo.noteFull(id)!!.note
+        assertEquals("Smile Clinic", n.place)
+        assertEquals(18.5, n.placeLat!!, 0.0)
+        repo.setPlace(id, "  ", null, null)
+        assertNull(repo.noteFull(id)!!.note.place)
+    }
+
+    @Test fun `moving a note to another tab swaps the tag`() = runTest {
+        val id = repo.createNote(listOf(Tag.TASK), false, "Call plumber")
+        repo.moveToTag(id, from = Tag.TASK, to = Tag.APPOINTMENT)
+        assertEquals(listOf(Tag.APPOINTMENT), repo.noteFull(id)!!.tags)
+        repo.moveToTag(id, from = null, to = Tag.SHOPPING) // from All: just adds
+        assertEquals(listOf(Tag.APPOINTMENT, Tag.SHOPPING), repo.noteFull(id)!!.tags)
+    }
+
+    @Test fun `file captions are separate from the file name`() = runTest {
+        val id = repo.createNote(emptyList(), false, "Docs")
+        val f = repo.addBlock(id, BlockKind.FILE, "IMG_2031.jpg", "attachments/x.jpg", "image/jpeg")
+        repo.setCaption(f, "Aadhaar front")
+        val b = db.blocks().block(f)!!
+        assertEquals("IMG_2031.jpg", b.text)
+        assertEquals("Aadhaar front", b.caption)
     }
 }
