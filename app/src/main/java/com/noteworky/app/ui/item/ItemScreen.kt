@@ -65,6 +65,7 @@ import com.noteworky.core.Money
 import com.noteworky.core.PriceBook
 import com.noteworky.core.Qty
 import com.noteworky.core.QtyUnit
+import com.noteworky.core.UnitPrice
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
@@ -103,11 +104,11 @@ fun ItemScreen(itemId: String, onBack: () -> Unit) {
     val item = ui.item ?: return
     val names = ui.stores.associate { it.id to it.name }
     val zone = java.time.ZoneId.systemDefault()
-    val lastQty = ui.purchases.firstOrNull()?.qty ?: Qty.ONE
+    val lastQty = (ui.purchases.firstOrNull { it.noteId != null } ?: ui.purchases.firstOrNull())?.qty ?: Qty.ONE
     val quotes = PriceBook.quotes(com.noteworky.app.data.ShoppingPlan.history(ui.purchases, zone), lastQty)
     var addStore by remember { mutableStateOf(false) }
     var priceText by remember { mutableStateOf("") }
-    var qtyText by remember(lastQty) { mutableStateOf(if (lastQty.unit == QtyUnit.PCS) lastQty.amount.toString() else lastQty.label()) }
+    var priceUnit by remember(lastQty.unit) { mutableStateOf(lastQty.unit) }
     var priceStore by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
@@ -159,28 +160,29 @@ fun ItemScreen(itemId: String, onBack: () -> Unit) {
         }
         item {
             NWCard {
-                Caption("Add a price")
+                // v2.0 asked for "Amount" as text ("1" meant one piece), so a per-kg price typed as
+                // "1" and "240" was saved per piece and never showed on a 2 kg line. Now: pick the unit, type per unit.
+                Caption("Update a price")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                    OutlinedTextField(
-                        qtyText, { qtyText = it }, Modifier.weight(1f), label = { Text("Amount") }, singleLine = true,
-                        isError = Qty.parse(qtyText) == null,
-                    )
-                    OutlinedTextField(
-                        priceText, { priceText = it }, Modifier.weight(1f), label = { Text("₹ paid") }, singleLine = true,
-                        isError = priceText.isNotBlank() && Money.parse(priceText) == null,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    )
+                    listOf(QtyUnit.G to "per kg", QtyUnit.ML to "per litre", QtyUnit.PCS to "per piece").forEach { (u, l) ->
+                        Pill(l, priceUnit == u, { priceUnit = u }, Modifier.weight(1f))
+                    }
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    priceText, { priceText = it.take(14) }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("₹ " + UnitPrice.perWord(priceUnit)) }, singleLine = true,
+                    isError = priceText.isNotBlank() && (Money.parse(priceText) ?: 0L) <= 0L,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                )
+                Caption("At", Modifier.padding(top = 8.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ui.stores.forEach { s -> Pill(s.name, priceStore == s.id, { priceStore = if (priceStore == s.id) null else s.id }) }
                 }
-                val q = Qty.parse(qtyText)
-                val p = Money.parse(priceText)
+                val p = Money.parse(priceText)?.takeIf { it > 0 }
                 Button(
-                    onClick = { if (q != null && p != null) { vm.addPrice(priceStore, p, q); priceText = "" } },
-                    enabled = q != null && p != null,
+                    onClick = { if (p != null) { vm.addPrice(priceStore, p, UnitPrice.base(priceUnit)); priceText = "" } },
+                    enabled = p != null,
                     colors = ButtonDefaults.buttonColors(containerColor = NW.Teal, contentColor = NW.OnTeal),
-                ) { Text(if (q != null && p != null) "Save · " + PriceBook.unitLabel(p, q) else "Save price") }
+                ) { Text(if (p != null) "Save " + UnitPrice.label(p, priceUnit) + (priceStore?.let(names::get)?.let { " at $it" } ?: "") else "Save price") }
             }
         }
         if (ui.purchases.any { it.pricePaise != null }) item {
@@ -192,7 +194,11 @@ fun ItemScreen(itemId: String, onBack: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(Fmt.day(p.boughtAt) + (p.storeId?.let(names::get)?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodyMedium, color = NW.Ink)
-                    Text(p.qty.label().removePrefix("× ").let { if (p.unit == QtyUnit.PCS) "$it pc" else it }, style = MaterialTheme.typography.bodySmall, color = NW.InkSoft)
+                    Text(
+                        if (p.noteId == null) "Price check" + (p.pricePaise?.let { " · " + UnitPrice.label(UnitPrice.perBase(it, p.qty), p.unit) } ?: "")
+                        else "Bought " + p.qty.label().removePrefix("× ").let { if (p.unit == QtyUnit.PCS) "$it pc" else it },
+                        style = MaterialTheme.typography.bodySmall, color = NW.InkSoft,
+                    )
                 }
                 Text(p.pricePaise?.let(Money::format) ?: "no price", style = MaterialTheme.typography.bodyMedium, color = NW.Ink)
                 IconButton(onClick = { vm.deletePurchase(p) }) { Icon(Icons.Outlined.Close, "Delete this entry", tint = NW.InkSoft) }
@@ -214,7 +220,7 @@ private fun PriceBars(ps: List<PurchaseEntity>) {
     val teal = NW.Teal
     val line = NW.Line
     Column {
-        Canvas(Modifier.fillMaxWidth().height(96.dp).padding(top = 8.dp).semantics { contentDescription = "Prices paid: $desc" }) {
+        Canvas(Modifier.fillMaxWidth().height(96.dp).padding(top = 8.dp).semantics { contentDescription = "Prices: $desc" }) {
             val gap = 12.dp.toPx()
             val w = (size.width - gap * (ps.size - 1)) / ps.size
             per.forEachIndexed { i, v ->

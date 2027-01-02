@@ -6,7 +6,7 @@ package com.noteworky.core
  */
 object Money {
     /** Ten crore rupees. Anything at or above this is treated as a typo. */
-    private const val MAX_PAISE_EXCLUSIVE = 100_000_000L * 100
+    const val MAX_PAISE_EXCLUSIVE = 100_000_000L * 100
 
     private val prefix = Regex("^(₹|rs\\.?|inr)\\s*", RegexOption.IGNORE_CASE)
     private val shape = Regex("^(\\d{1,3}(,\\d{2,3})*|\\d+)?(\\.\\d{1,2})?$")

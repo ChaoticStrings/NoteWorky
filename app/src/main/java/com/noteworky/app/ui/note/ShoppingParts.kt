@@ -64,6 +64,7 @@ import com.noteworky.core.Money
 import com.noteworky.core.PriceBook
 import com.noteworky.core.Qty
 import com.noteworky.core.QtyUnit
+import com.noteworky.core.UnitPrice
 
 /** Total for what's left. Per-store subtotals sit on the store headers below it. */
 @Composable
@@ -111,7 +112,6 @@ fun ShoppingLine(
 ) {
     var text by remember(b.id) { mutableStateOf(b.text) }
     var hadFocus by remember { mutableStateOf(false) }
-    var askPrice by remember { mutableStateOf(false) }
     var askQty by remember { mutableStateOf(false) }
     var askStore by remember { mutableStateOf(false) }
     val fr = remember { FocusRequester() }
@@ -154,17 +154,9 @@ fun ShoppingLine(
             )
         }
         AnimatedVisibility(active && !b.checked) {
-            LinePanel(line, b, text, storeNames, vm, onOpenItem, onPrice = { askPrice = true }, onQty = { askQty = true }, onStore = { askStore = true })
+            LinePanel(line, b, text, storeNames, vm, onOpenItem, onQty = { askQty = true }, onStore = { askStore = true })
         }
     }
-    if (askPrice) TextPrompt(
-        "Price for ${qty.label().removePrefix("× ").let { if (qty.unit == QtyUnit.PCS) "$it × ${text.ifBlank { "item" }}" else "$it of ${text.ifBlank { "this" }}" }}",
-        "₹ for the whole line",
-        initial = b.pricePaise?.let { Money.format(it).removePrefix("₹").replace(",", "") } ?: "",
-        keyboard = KeyboardType.Decimal,
-        validate = { it.isBlank() || Money.parse(it) != null },
-        onDismiss = { askPrice = false },
-    ) { vm.setPrice(b.id, Money.parse(it)); askPrice = false }
     if (askQty) TextPrompt(
         "How much?", "e.g. 3, 750 g, 1.5 kg, 2 L", initial = if (qty.unit == QtyUnit.PCS) qty.amount.toString() else qty.label(),
         capitalization = KeyboardCapitalization.None,
@@ -182,7 +174,6 @@ private fun LinePanel(
     storeNames: Map<String, String>,
     vm: NoteViewModel,
     onOpenItem: (String) -> Unit,
-    onPrice: () -> Unit,
     onQty: () -> Unit,
     onStore: () -> Unit,
 ) {
@@ -227,26 +218,8 @@ private fun LinePanel(
                 )
                 IconButton(onClick = { vm.setQty(b.id, qty.up()) }) { Icon(Icons.Outlined.Add, "More", tint = NW.Ink) }
             }
-            // Price for this amount, and what each store would charge for it.
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    val est = line?.estimatePaise
-                    Text(
-                        when {
-                            line?.typed == true -> Money.format(b.pricePaise!!) + " paid"
-                            est != null -> "About " + Money.format(est)
-                            else -> "No price yet"
-                        },
-                        style = MaterialTheme.typography.titleSmall, color = NW.Ink,
-                    )
-                    val per = b.pricePaise?.let { PriceBook.unitLabel(it, qty) } ?: line?.quotes?.firstOrNull()?.let { PriceBook.unitLabel(it.basedOn.totalPaise!!, it.basedOn.qty) }
-                    if (per != null && (qty.unit != QtyUnit.PCS || qty.amount > 1)) Text(per, style = MaterialTheme.typography.bodySmall, color = NW.InkSoft)
-                }
-                Surface(onClick = onPrice, shape = RoundedCornerShape(20.dp), color = NW.Card, border = BorderStroke(1.dp, NW.Line)) {
-                    Text(if (b.pricePaise == null) "Set price" else "Change", Modifier.padding(horizontal = 14.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge, color = NW.TealInk)
-                }
-                if (b.pricePaise != null) IconButton(onClick = { vm.setPrice(b.id, null) }) { Icon(Icons.Outlined.Close, "Clear price", tint = NW.InkSoft) }
-            }
+            // Price, right under the amount: type it per kg (as the shelf tag says) or for the whole line.
+            LinePrice(line, b, storeNames) { vm.setPrice(b.id, it) }
             val quotes = line?.quotes.orEmpty().filter { it.store != null }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 quotes.forEach { q ->
@@ -274,6 +247,78 @@ private fun LinePanel(
             }
         }
     }
+}
+
+/**
+ * The line's price as two linked boxes: "₹ per kg" and "₹ for 2 kg". Typing in either fills
+ * the other, so nobody has to do the division in a shop aisle. One piece needs one box.
+ * Until something is typed, the boxes show the estimate (from the store's last price) as a
+ * hint, never as a value: an estimate is not what you will pay, and nothing here is "paid"
+ * until the line is ticked off.
+ */
+@Composable
+internal fun LinePrice(line: ShoppingPlan.LinePlan?, b: BlockEntity, storeNames: Map<String, String>, onTotal: (Long?) -> Unit) {
+    val qty = b.qty
+    val single = qty.unit == QtyUnit.PCS && qty.amount == 1L
+    // Re-seeded when the amount changes (the repository rescales the price in the same write).
+    var perText by remember(b.id, qty) { mutableStateOf(UnitPrice.field(b.pricePaise?.let { UnitPrice.perBase(it, qty) })) }
+    var totalText by remember(b.id, qty) { mutableStateOf(UnitPrice.field(b.pricePaise)) }
+    val estimate = if (b.pricePaise == null) line?.estimatePaise else null
+    val hintStore = line?.quotes?.firstOrNull { it.store == line.storeId }?.store ?: line?.quotes?.firstOrNull()?.store
+    val amountWord = qty.label().removePrefix("× ").let { if (qty.unit == QtyUnit.PCS) "$it pcs" else it }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PriceBox(
+                value = perText,
+                label = "₹ " + UnitPrice.perWord(qty.unit),
+                hint = estimate?.let { UnitPrice.field(UnitPrice.perBase(it, qty)) },
+                bad = perText.isNotBlank() && UnitPrice.fromPerBase(perText, qty) == null,
+                modifier = Modifier.weight(1f),
+            ) { t ->
+                perText = t
+                val d = UnitPrice.fromPerBase(t, qty)
+                if (t.isBlank()) { totalText = ""; onTotal(null) }
+                else if (d != null) { totalText = UnitPrice.field(d.totalPaise); onTotal(d.totalPaise) }
+            }
+            if (!single) {
+                Text("=", style = MaterialTheme.typography.titleMedium, color = NW.InkSoft)
+                PriceBox(
+                    value = totalText,
+                    label = "₹ for $amountWord",
+                    hint = estimate?.let(UnitPrice::field),
+                    bad = totalText.isNotBlank() && UnitPrice.fromTotal(totalText, qty) == null,
+                    modifier = Modifier.weight(1f),
+                ) { t ->
+                    totalText = t
+                    val d = UnitPrice.fromTotal(t, qty)
+                    if (t.isBlank()) { perText = ""; onTotal(null) }
+                    else if (d != null) { perText = UnitPrice.field(d.perBasePaise); onTotal(d.totalPaise) }
+                }
+            }
+            if (b.pricePaise != null) IconButton(onClick = { perText = ""; totalText = ""; onTotal(null) }) { Icon(Icons.Outlined.Close, "Clear price", tint = NW.InkSoft) }
+        }
+        Text(
+            when {
+                b.pricePaise != null -> "Your price" + if (!single) " · " + UnitPrice.label(UnitPrice.perBase(b.pricePaise, qty), qty.unit) else ""
+                estimate != null -> "About " + Money.format(estimate) + (hintStore?.let(storeNames::get)?.let { " at $it" } ?: "") + " · type to change"
+                else -> "No price yet · optional"
+            },
+            style = MaterialTheme.typography.bodySmall, color = NW.InkSoft,
+        )
+    }
+}
+
+@Composable
+private fun PriceBox(value: String, label: String, hint: String?, bad: Boolean, modifier: Modifier, onChange: (String) -> Unit) {
+    androidx.compose.material3.OutlinedTextField(
+        value = value, onValueChange = { onChange(it.take(14)) }, modifier = modifier,
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        placeholder = hint?.let { h -> { Text(h, color = NW.InkSoft.copy(alpha = 0.6f)) } },
+        singleLine = true, isError = bad,
+        textStyle = MaterialTheme.typography.titleMedium,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+    )
 }
 
 @Composable

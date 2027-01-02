@@ -130,6 +130,7 @@ class ScreensTest {
                         "buyagain" -> BuyAgainScreen(s.medicines, onDone = {}, onBack = {})
                         "item" -> ItemScreen(s.telma, onBack = {})
                         "stores" -> StoresScreen({}, {})
+                        "prices" -> com.noteworky.app.ui.prices.PricesScreen(null, onBack = {})
                         "settings" -> com.noteworky.app.ui.settings.SettingsScreen(onBack = {})
                     }
                 }
@@ -147,7 +148,7 @@ class ScreensTest {
         compose.onNodeWithContentDescription("Clear selection").performClick()
         compose.onNodeWithText("Shopping").performClick(); compose.waitForIdle(); shoot("04-home-shopping-tab")
         screen = "groceries"; waitText("Tur dal"); shoot("05-groceries-by-store")
-        compose.onNodeWithText("Tur dal").performClick(); compose.waitForIdle(); waitText("Set price"); shoot("06-line-panel")
+        compose.onNodeWithText("Tur dal").performClick(); compose.waitForIdle(); waitText("per kg"); shoot("06-line-panel")
         screen = "medicines"; waitText("Estimated for what's left"); shoot("07-shopping-note")
         screen = "task"; waitText("Renew bike insurance"); shoot("08-task-note")
         screen = "movie"; waitText("KX7Q2M"); shoot("09-two-tag-note")
@@ -157,6 +158,7 @@ class ScreensTest {
         screen = "buyagain"; compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Due now", substring = true, ignoreCase = true)).fetchSemanticsNodes().isNotEmpty() || compose.onAllNodes(androidx.compose.ui.test.hasText("often", substring = true, ignoreCase = true)).fetchSemanticsNodes().isNotEmpty() }; shoot("11-buy-again")
         screen = "item"; waitText("costs"); shoot("12-item")
         screen = "stores"; waitText("MedPlus"); shoot("13-stores")
+        screen = "prices"; waitText("Change every price"); shoot("13b-update-prices")
         screen = "settings"; waitText("24-hour"); shoot("14-settings")
         dark = true
         screen = "home"; waitText("NoteWorky"); shoot("15-home-dark")

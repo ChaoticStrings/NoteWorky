@@ -306,9 +306,19 @@ class Repository(
         autoTag(b.noteId)
     }
 
+    /**
+     * A typed price keeps its price per piece/kg/L when the amount changes (2 kg at ₹480 -> 3 kg at ₹720).
+     * Switching pieces to kilos drops it: "₹40 for 1 piece" says nothing about a kilo.
+     */
     suspend fun setQty(blockId: String, qty: Qty) {
         val b = blocks.block(blockId) ?: return
-        blocks.upsert(b.copy(amount = qty.amount, unit = qty.unit, quantity = if (qty.unit == QtyUnit.PCS) qty.amount.toInt().coerceAtMost(999) else 1, updatedAt = now()))
+        val price = b.pricePaise?.let { com.noteworky.core.UnitPrice.rescale(it, b.qty, qty) }
+        blocks.upsert(
+            b.copy(
+                amount = qty.amount, unit = qty.unit, quantity = if (qty.unit == QtyUnit.PCS) qty.amount.toInt().coerceAtMost(999) else 1,
+                pricePaise = price, updatedAt = now(),
+            ),
+        )
     }
 
     /** Pins a line to a store (null = let the cheapest known store decide). */
@@ -557,6 +567,17 @@ class Repository(
         storeId?.let { linkStore(itemId, it) }
     }
 
+    /**
+     * "Update prices": one price check per changed row, for one piece/kg/L at that store.
+     * Price checks have no note, which is how Buy again and "last amount" tell them from a real buy.
+     */
+    suspend fun savePrices(changes: List<com.noteworky.core.BulkPrices.Change>): Int {
+        db.withTransaction {
+            changes.forEach { c -> addPrice(c.itemId, c.storeId, c.perBasePaise, com.noteworky.core.UnitPrice.base(c.unit)) }
+        }
+        return changes.size
+    }
+
     suspend fun deletePurchase(p: PurchaseEntity) = shop.upsertPurchase(p.copy(deletedAt = now(), updatedAt = now()))
 
     /** Buy again: add the picked past items as unticked lines in one go (story 7). */
@@ -571,7 +592,7 @@ class Repository(
                 if (id in onList) continue
                 val item = shop.item(id) ?: continue
                 // Comes back with the amount you bought last time (500 g of dal, not "1").
-                val last = shop.purchasesFor(id).firstOrNull()
+                val last = shop.purchasesFor(id).firstOrNull { it.noteId != null }
                 blocks.upsert(
                     BlockEntity(
                         newId(), noteId, BlockKind.CHECK, pos++, text = item.name, itemId = id,

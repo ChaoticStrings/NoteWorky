@@ -130,7 +130,8 @@ class NoteViewModel(
             .take(4)
             .map { item ->
                 val mine = u.purchases.filter { it.itemId == item.id }
-                val last = mine.maxByOrNull { it.boughtAt }
+                // The amount comes from a real buy; a price check is always "1 kg" and says nothing about habit.
+                val last = mine.filter { it.noteId != null }.maxByOrNull { it.boughtAt } ?: mine.maxByOrNull { it.boughtAt }
                 val best = last?.let { l -> PriceBook.best(ShoppingPlan.history(mine, zone), l.qty) }
                 val hint = listOfNotNull(
                     best?.let { b -> PriceBook.unitLabel(b.basedOn.totalPaise!!, b.basedOn.qty) },

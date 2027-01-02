@@ -74,7 +74,7 @@ class StoresViewModel(private val repo: Repository) : ViewModel() {
  * store. Standing in a shop, this lists everything on any list you can buy here.
  */
 @Composable
-fun StoresScreen(onOpenItem: (String) -> Unit, onOpenNote: (String) -> Unit) {
+fun StoresScreen(onOpenItem: (String) -> Unit, onOpenNote: (String) -> Unit, onPrices: (String?) -> Unit = {}) {
     val context = LocalContext.current
     val vm: StoresViewModel = viewModel(factory = viewModelFactory { initializer { StoresViewModel(context.app.repository) } })
     val rows by vm.rows.collectAsStateWithLifecycle()
@@ -86,7 +86,12 @@ fun StoresScreen(onOpenItem: (String) -> Unit, onOpenNote: (String) -> Unit) {
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 100.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item { Text("Stores", style = MaterialTheme.typography.headlineLarge) }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Stores", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
+                    if (rows.isNotEmpty()) TextButton(onClick = { onPrices(null) }) { Text("Update prices", color = NW.TealInk) }
+                }
+            }
             if (rows.isEmpty()) item {
                 Text(
                     "Add the shops you use. Then link items to them from a #Shopping note, and each shop shows what you can buy there.",
@@ -107,6 +112,7 @@ fun StoresScreen(onOpenItem: (String) -> Unit, onOpenNote: (String) -> Unit) {
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More for ${r.store.name}") }
                             DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(text = { Text("Update prices here") }, onClick = { menu = false; onPrices(r.store.id) })
                                 DropdownMenuItem(text = { Text("Delete store") }, onClick = { menu = false; deleting = r.store })
                             }
                         }
