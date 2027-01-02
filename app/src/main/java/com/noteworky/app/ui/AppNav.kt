@@ -38,6 +38,7 @@ object Routes {
     fun note(id: String) = "note/$id"
     fun item(id: String) = "item/$id"
     fun buyAgainFor(noteId: String) = "buyagain?note=$noteId"
+    fun prices(storeId: String? = null) = if (storeId == null) "prices" else "prices?store=$storeId"
 }
 
 @Composable
@@ -91,7 +92,13 @@ fun AppNav(openNote: String?, onOpened: () -> Unit) {
             }
             composable(Routes.SETTINGS) { com.noteworky.app.ui.settings.SettingsScreen(onBack = { nav.popBackStack() }) }
             composable(Routes.STORES) {
-                StoresScreen(onOpenItem = { nav.navigate(Routes.item(it)) }, onOpenNote = { nav.navigate(Routes.note(it)) })
+                StoresScreen(onOpenItem = { nav.navigate(Routes.item(it)) }, onOpenNote = { nav.navigate(Routes.note(it)) }, onPrices = { nav.navigate(Routes.prices(it)) })
+            }
+            composable(
+                "prices?store={store}",
+                arguments = listOf(navArgument("store") { type = NavType.StringType; nullable = true; defaultValue = null }),
+            ) { e ->
+                com.noteworky.app.ui.prices.PricesScreen(startStore = e.arguments?.getString("store"), onBack = { nav.popBackStack() })
             }
         }
     }

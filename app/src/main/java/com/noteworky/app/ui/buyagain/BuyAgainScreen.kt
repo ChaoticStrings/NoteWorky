@@ -90,15 +90,17 @@ class BuyAgainViewModel(private val repo: Repository, initialTarget: String?) : 
         val lists = b.notes.filter { Tag.SHOPPING in it.tags }
         val tgt = lists.firstOrNull { it.note.id == t } ?: b.notes.firstOrNull { it.note.id == t } ?: lists.firstOrNull()
         val onList = tgt?.checks?.filter { !it.checked }?.mapNotNull { it.itemId }?.toSet().orEmpty()
-        val byItem = b.purchases.groupBy { it.itemId }
+        // Price checks (no note) are prices, not trips to the shop: they must not make an item look "bought today".
+        val byItem = b.purchases.filter { it.noteId != null }.groupBy { it.itemId }
         val zone = java.time.ZoneId.systemDefault()
         val histories = b.items.mapNotNull { item ->
             val ps = byItem[item.id] ?: return@mapNotNull null
             BuyAgainRanker.History(item.id, item.name, ps.map { java.time.Instant.ofEpochMilli(it.boughtAt).atZone(zone).toLocalDate() })
         }
         val result = BuyAgainRanker.rank(histories, LocalDate.now(zone), exclude = onList, query = q)
-        val prices = byItem.mapNotNull { (id, v) ->
-            v.firstOrNull { it.pricePaise != null }?.let { p ->
+        // Prices do use price checks: the newest price wins, however it was noted.
+        val prices = b.purchases.groupBy { it.itemId }.mapNotNull { (id, v) ->
+            v.filter { it.pricePaise != null }.maxByOrNull { it.boughtAt }?.let { p ->
                 id to (Money.format(p.pricePaise!!) + if (p.unit != com.noteworky.core.QtyUnit.PCS || p.amount > 1) " · " + p.qty.label() else "")
             }
         }.toMap()

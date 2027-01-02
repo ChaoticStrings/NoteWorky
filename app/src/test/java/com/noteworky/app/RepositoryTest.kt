@@ -343,4 +343,60 @@ class RepositoryTest {
         assertEquals("IMG_2031.jpg", b.text)
         assertEquals("Aadhaar front", b.caption)
     }
+
+    // ------------------------------------------------ price entry (2.0.2)
+
+    @Test fun `changing the amount keeps the price per kilo`() = runTest {
+        val id = repo.createNote(listOf(Tag.SHOPPING), false, "Groceries")
+        val line = repo.addBlock(id, BlockKind.CHECK, "Tur dal 2kg"); repo.commitLine(line)
+        repo.setLinePrice(line, 48000)
+        repo.setQty(line, com.noteworky.core.Qty(3000, com.noteworky.core.QtyUnit.G))
+        assertEquals(72000L, db.blocks().block(line)!!.pricePaise)
+    }
+
+    @Test fun `switching pieces to kilos drops a price that no longer means anything`() = runTest {
+        val id = repo.createNote(listOf(Tag.SHOPPING), false, "Groceries")
+        val line = repo.addBlock(id, BlockKind.CHECK, "Onions")
+        repo.setLinePrice(line, 4000)
+        repo.setQty(line, com.noteworky.core.Qty(1000, com.noteworky.core.QtyUnit.G))
+        assertNull(db.blocks().block(line)!!.pricePaise)
+    }
+
+    @Test fun `a price on an open line is not a purchase until it is ticked`() = runTest {
+        val id = repo.createNote(listOf(Tag.SHOPPING), false, "Groceries")
+        val line = repo.addBlock(id, BlockKind.CHECK, "Tur dal 2kg"); repo.commitLine(line)
+        repo.setLinePrice(line, 48000)
+        assertTrue(db.shop().observePurchases().first().isEmpty())
+        repo.toggleCheck(line)
+        val p = db.shop().observePurchases().first().single()
+        assertEquals(48000L, p.pricePaise)
+        assertEquals(2000L, p.amount)
+    }
+
+    @Test fun `bulk prices save one price check per change, per kilo, linked to the store`() = runTest {
+        val dal = repo.itemFor("Tur dal").id
+        val oil = repo.itemFor("Sunflower oil").id
+        val dmart = repo.storeFor("DMart").id
+        val saved = repo.savePrices(listOf(
+            com.noteworky.core.BulkPrices.Change(dal, dmart, com.noteworky.core.QtyUnit.G, 25000),
+            com.noteworky.core.BulkPrices.Change(oil, dmart, com.noteworky.core.QtyUnit.ML, 19000),
+        ))
+        assertEquals(2, saved)
+        val ps = db.shop().observePurchases().first()
+        val d = ps.single { it.itemId == dal }
+        assertEquals(25000L, d.pricePaise); assertEquals(1000L, d.amount); assertEquals(dmart, d.storeId)
+        assertNull("a price check is not a trip to the shop", d.noteId)
+        assertNotNull(db.shop().itemStore(oil, dmart))
+    }
+
+    @Test fun `a price check does not change the amount Buy again brings back`() = runTest {
+        val id = repo.createNote(listOf(Tag.SHOPPING), false, "Groceries")
+        val line = repo.addBlock(id, BlockKind.CHECK, "Tur dal 500g"); repo.commitLine(line); repo.toggleCheck(line)
+        val dal = db.blocks().block(line)!!.itemId!!
+        clock += 60_000
+        repo.addPrice(dal, repo.storeFor("DMart").id, 24000, com.noteworky.core.Qty(1000, com.noteworky.core.QtyUnit.G))
+        val next = repo.createNote(listOf(Tag.SHOPPING), false, "Next week")
+        repo.addItemsToNote(next, listOf(dal))
+        assertEquals(500L, repo.noteFull(next)!!.checks.single().amount)
+    }
 }
